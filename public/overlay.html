@@ -1,0 +1,155 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>Netwar OBS Overlay</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; font-family: system-ui, sans-serif; }
+    body { background: transparent; color: #f8fafc; overflow: hidden; padding: 20px; }
+
+    #badge {
+      display: inline-flex; flex-direction: column; gap: 6px;
+      background: rgba(7, 11, 18, 0.85); border: 2px solid #38bdf8;
+      border-radius: 12px; padding: 12px 16px; min-width: 260px;
+      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5);
+    }
+    .top-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+    .handle { font-size: 16px; font-weight: 800; letter-spacing: 0.03em; }
+    .faction-pill {
+      font-size: 11px; font-weight: 700; text-transform: uppercase;
+      padding: 3px 8px; border-radius: 999px; color: #070b12;
+    }
+    .stats-row { display: flex; gap: 14px; font-size: 12px; color: #cbd5e1; }
+    .stat strong { color: #fff; }
+
+    #vote-banner {
+      margin-top: 10px; display: none; max-width: 360px;
+      background: rgba(120, 53, 15, 0.92); border: 2px solid #f59e0b;
+      border-radius: 10px; padding: 10px 14px; font-size: 13px; font-weight: 700;
+      animation: pulse 1.2s infinite;
+    }
+    @keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.75; } }
+
+    #alert-box {
+      position: fixed; bottom: 28px; left: 50%; transform: translateX(-50%);
+      background: rgba(7, 11, 18, 0.94); border: 2px solid #38bdf8;
+      border-radius: 12px; padding: 14px 24px; font-size: 16px; font-weight: 700;
+      text-align: center; opacity: 0; transition: opacity 0.3s ease;
+      box-shadow: 0 10px 30px rgba(0, 0, 0, 0.65); pointer-events: none;
+    }
+    #alert-box.show { opacity: 1; }
+  </style>
+</head>
+<body>
+  <div id="badge">
+    <div class="top-row">
+      <span class="handle" id="ov-handle">Connecting...</span>
+      <span class="faction-pill" id="ov-faction">—</span>
+    </div>
+    <div class="stats-row">
+      <span class="stat">US: <strong id="ov-ground">0.0%</strong></span>
+      <span class="stat">Sky: <strong id="ov-sky">0%</strong></span>
+      <span class="stat">Mult: <strong id="ov-mult">1.0x</strong></span>
+      <span class="stat">Chest: <strong id="ov-chest">$0</strong></span>
+    </div>
+  </div>
+
+  <div id="vote-banner">⚡ FACTION VOTE LIVE — CHECK MAP!</div>
+  <div id="alert-box"></div>
+
+  <script src="/socket.io/socket.io.js"></script>
+  <script>
+    const socket = io();
+    const targetHandle = decodeURIComponent(window.location.pathname.split('/').pop() || '');
+
+    let factions = {}, players = [], noosphere = { shares: {}, multipliers: {} };
+    let totalLand = 1, currentProposal = null, groundPct = 0;
+    let alertTimeout = null;
+
+    function getPlayer() {
+      return players.find(p => p.handle.toLowerCase() === targetHandle.toLowerCase());
+    }
+
+    function renderOverlay() {
+      const p = getPlayer();
+      const badge = document.getElementById('badge');
+
+      if (!p || !factions[p.faction_id]) {
+        document.getElementById('ov-handle').textContent = targetHandle || 'Unknown';
+        document.getElementById('ov-faction').textContent = 'NOT DEPLOYED';
+        document.getElementById('ov-faction').style.background = '#64748b';
+        return;
+      }
+
+      const f = factions[p.faction_id];
+      const skyPct = ((noosphere.shares?.[f.id] || 0) * 100).toFixed(0);
+      const mult = noosphere.multipliers?.[f.id] || 1.0;
+
+      badge.style.borderColor = f.color;
+      document.getElementById('ov-handle').textContent = p.handle;
+      const pill = document.getElementById('ov-faction');
+      pill.textContent = f.name;
+      pill.style.background = f.color;
+
+      document.getElementById('ov-ground').textContent = `${groundPct.toFixed(1)}%`;
+      document.getElementById('ov-sky').textContent = `${skyPct}%`;
+      document.getElementById('ov-mult').textContent = `${mult}x`;
+      document.getElementById('ov-chest').textContent = `$${f.war_chest}`;
+
+      const banner = document.getElementById('vote-banner');
+      if (currentProposal && currentProposal.affectedFactions.includes(p.faction_id)) {
+        banner.style.display = 'block';
+        banner.textContent = currentProposal.type === 'SPLIT'
+          ? `⚡ SCHISM VOTE LIVE IN ${f.name.toUpperCase()}!`
+          : `🤝 MERGE VOTE LIVE FOR ${f.name.toUpperCase()}!`;
+      } else {
+        banner.style.display = 'none';
+      }
+    }
+
+    socket.on('init', (data) => {
+      factions = data.factions;
+      players = data.players;
+      noosphere = data.noosphere || { shares: {}, multipliers: {} };
+      currentProposal = data.proposal;
+      totalLand = data.land.filter(Boolean).length || 1;
+      renderOverlay();
+    });
+
+    socket.on('metaUpdate', (data) => {
+      factions = data.factions;
+      players = data.players;
+      noosphere = data.noosphere || { shares: {}, multipliers: {} };
+      currentProposal = data.proposal;
+      renderOverlay();
+    });
+
+    socket.on('tick', (data) => {
+      const p = getPlayer();
+      if (!p) return;
+      const packed = new Uint8Array(data.ooze);
+      const facArr = new Uint8Array(data.faction);
+      let count = 0;
+      for (let i = 0; i < packed.length; i++) {
+        if (packed[i] > 1 && facArr[i] === p.faction_id) count++;
+      }
+      groundPct = (count / totalLand) * 100;
+      document.getElementById('ov-ground').textContent = `${groundPct.toFixed(1)}%`;
+    });
+
+    socket.on('overlayAlert', (alert) => {
+      const p = getPlayer();
+      if (!p) return;
+      // Show alert if it targets this streamer or their faction
+      if (alert.targetHandle.toLowerCase() !== p.handle.toLowerCase() && alert.factionId !== p.faction_id) return;
+
+      const box = document.getElementById('alert-box');
+      box.textContent = alert.message;
+      box.style.borderColor = alert.color || '#38bdf8';
+      box.classList.add('show');
+      clearTimeout(alertTimeout);
+      alertTimeout = setTimeout(() => box.classList.remove('show'), 4500);
+    });
+  </script>
+</body>
+</html>

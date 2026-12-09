@@ -1,0 +1,441 @@
+{
+  "nextFactionId": 6,
+  "nextPlayerId": 15,
+  "nextStructId": 35,
+  "nextEventId": 2,
+  "nextClipId": 1,
+  "factions": {
+    "1": {
+      "id": 1,
+      "name": "Cyberia",
+      "color": "#00f0ff",
+      "parent_id": null,
+      "war_chest": 700
+    },
+    "2": {
+      "id": 2,
+      "name": "Fangorn",
+      "color": "#39ff14",
+      "parent_id": null,
+      "war_chest": 500
+    },
+    "3": {
+      "id": 3,
+      "name": "Crimson",
+      "color": "#ff2a6d",
+      "parent_id": null,
+      "war_chest": 500
+    },
+    "4": {
+      "id": 4,
+      "name": "True Cyberia",
+      "color": "hsl(314, 90%, 58%)",
+      "parent_id": 1,
+      "war_chest": 1100
+    },
+    "5": {
+      "id": 5,
+      "name": "Fake Cyberia",
+      "color": "hsl(336, 90%, 58%)",
+      "parent_id": 1,
+      "war_chest": 0
+    }
+  },
+  "players": [
+    {
+      "id": 1,
+      "handle": "Kat",
+      "role": "streamer",
+      "faction_id": 1,
+      "x": null,
+      "y": null
+    },
+    {
+      "id": 2,
+      "handle": "Kat the Vat",
+      "role": "streamer",
+      "faction_id": 4,
+      "x": 43,
+      "y": 37
+    },
+    {
+      "id": 3,
+      "handle": "Mike",
+      "role": "streamer",
+      "faction_id": 1,
+      "x": 45,
+      "y": 45
+    },
+    {
+      "id": 4,
+      "handle": "BotStreamer_4",
+      "role": "streamer",
+      "faction_id": 2,
+      "x": 67,
+      "y": 63
+    },
+    {
+      "id": 5,
+      "handle": "BotStreamer_5",
+      "role": "streamer",
+      "faction_id": 3,
+      "x": 88,
+      "y": 29
+    },
+    {
+      "id": 6,
+      "handle": "BotStreamer_6",
+      "role": "streamer",
+      "faction_id": 1,
+      "x": 17,
+      "y": 50
+    },
+    {
+      "id": 7,
+      "handle": "BotStreamer_7",
+      "role": "streamer",
+      "faction_id": 2,
+      "x": 113,
+      "y": 29
+    },
+    {
+      "id": 8,
+      "handle": "BotStreamer_8",
+      "role": "streamer",
+      "faction_id": 2,
+      "x": null,
+      "y": null
+    },
+    {
+      "id": 9,
+      "handle": "BotStreamer_9",
+      "role": "streamer",
+      "faction_id": 2,
+      "x": 100,
+      "y": 42
+    },
+    {
+      "id": 10,
+      "handle": "BotStreamer_10",
+      "role": "streamer",
+      "faction_id": 3,
+      "x": 40,
+      "y": 16
+    },
+    {
+      "id": 11,
+      "handle": "Grey",
+      "role": "streamer",
+      "faction_id": 4,
+      "x": 42,
+      "y": 40
+    },
+    {
+      "id": 12,
+      "handle": "ooola",
+      "role": "streamer",
+      "faction_id": 4,
+      "x": 47,
+      "y": 49
+    },
+    {
+      "id": 13,
+      "handle": "bastia",
+      "role": "streamer",
+      "faction_id": 5,
+      "x": 42,
+      "y": 44
+    },
+    {
+      "id": 14,
+      "handle": "Earl",
+      "role": "mod",
+      "faction_id": 1,
+      "x": null,
+      "y": null
+    }
+  ],
+  "structures": [
+    {
+      "id": 1,
+      "type": "nullifier",
+      "x": 43,
+      "y": 39,
+      "factionId": 1,
+      "ownerPlayerId": 14
+    },
+    {
+      "id": 2,
+      "type": "nullifier",
+      "x": 46,
+      "y": 43,
+      "factionId": 1,
+      "ownerPlayerId": 14
+    },
+    {
+      "id": 3,
+      "type": "nullifier",
+      "x": 42,
+      "y": 44,
+      "factionId": 1,
+      "ownerPlayerId": 14
+    },
+    {
+      "id": 4,
+      "type": "nullifier",
+      "x": 39,
+      "y": 46,
+      "factionId": 1,
+      "ownerPlayerId": 14
+    },
+    {
+      "id": 5,
+      "type": "nullifier",
+      "x": 35,
+      "y": 35,
+      "factionId": 1,
+      "ownerPlayerId": 14
+    },
+    {
+      "id": 6,
+      "type": "shield",
+      "x": 43,
+      "y": 44,
+      "factionId": 1,
+      "ownerPlayerId": 14
+    },
+    {
+      "id": 7,
+      "type": "shield",
+      "x": 40,
+      "y": 39,
+      "factionId": 1,
+      "ownerPlayerId": 14
+    },
+    {
+      "id": 8,
+      "type": "sprayer",
+      "x": 40,
+      "y": 30,
+      "factionId": 1,
+      "ownerPlayerId": 14
+    },
+    {
+      "id": 9,
+      "type": "sprayer",
+      "x": 37,
+      "y": 26,
+      "factionId": 1,
+      "ownerPlayerId": 14
+    },
+    {
+      "id": 10,
+      "type": "sprayer",
+      "x": 35,
+      "y": 25,
+      "factionId": 1,
+      "ownerPlayerId": 14
+    },
+    {
+      "id": 11,
+      "type": "sprayer",
+      "x": 37,
+      "y": 33,
+      "factionId": 1,
+      "ownerPlayerId": 14
+    },
+    {
+      "id": 12,
+      "type": "sprayer",
+      "x": 39,
+      "y": 32,
+      "factionId": 1,
+      "ownerPlayerId": 14
+    },
+    {
+      "id": 13,
+      "type": "sprayer",
+      "x": 39,
+      "y": 32,
+      "factionId": 1,
+      "ownerPlayerId": 14
+    },
+    {
+      "id": 14,
+      "type": "sprayer",
+      "x": 39,
+      "y": 31,
+      "factionId": 1,
+      "ownerPlayerId": 14
+    },
+    {
+      "id": 15,
+      "type": "sprayer",
+      "x": 39,
+      "y": 29,
+      "factionId": 1,
+      "ownerPlayerId": 14
+    },
+    {
+      "id": 16,
+      "type": "sprayer",
+      "x": 40,
+      "y": 29,
+      "factionId": 1,
+      "ownerPlayerId": 14
+    },
+    {
+      "id": 17,
+      "type": "sprayer",
+      "x": 40,
+      "y": 29,
+      "factionId": 1,
+      "ownerPlayerId": 14
+    },
+    {
+      "id": 18,
+      "type": "sprayer",
+      "x": 40,
+      "y": 29,
+      "factionId": 1,
+      "ownerPlayerId": 14
+    },
+    {
+      "id": 19,
+      "type": "sprayer",
+      "x": 40,
+      "y": 29,
+      "factionId": 1,
+      "ownerPlayerId": 14
+    },
+    {
+      "id": 20,
+      "type": "sprayer",
+      "x": 40,
+      "y": 29,
+      "factionId": 1,
+      "ownerPlayerId": 14
+    },
+    {
+      "id": 21,
+      "type": "sprayer",
+      "x": 41,
+      "y": 29,
+      "factionId": 1,
+      "ownerPlayerId": 14
+    },
+    {
+      "id": 22,
+      "type": "sprayer",
+      "x": 41,
+      "y": 29,
+      "factionId": 1,
+      "ownerPlayerId": 14
+    },
+    {
+      "id": 23,
+      "type": "sprayer",
+      "x": 40,
+      "y": 29,
+      "factionId": 1,
+      "ownerPlayerId": 14
+    },
+    {
+      "id": 24,
+      "type": "sprayer",
+      "x": 40,
+      "y": 29,
+      "factionId": 1,
+      "ownerPlayerId": 14
+    },
+    {
+      "id": 25,
+      "type": "sprayer",
+      "x": 40,
+      "y": 29,
+      "factionId": 1,
+      "ownerPlayerId": 14
+    },
+    {
+      "id": 26,
+      "type": "sprayer",
+      "x": 40,
+      "y": 29,
+      "factionId": 1,
+      "ownerPlayerId": 14
+    },
+    {
+      "id": 27,
+      "type": "sprayer",
+      "x": 41,
+      "y": 29,
+      "factionId": 1,
+      "ownerPlayerId": 14
+    },
+    {
+      "id": 28,
+      "type": "sprayer",
+      "x": 41,
+      "y": 29,
+      "factionId": 1,
+      "ownerPlayerId": 14
+    },
+    {
+      "id": 29,
+      "type": "sprayer",
+      "x": 41,
+      "y": 29,
+      "factionId": 1,
+      "ownerPlayerId": 14
+    },
+    {
+      "id": 30,
+      "type": "sprayer",
+      "x": 38,
+      "y": 27,
+      "factionId": 1,
+      "ownerPlayerId": 14
+    },
+    {
+      "id": 31,
+      "type": "sprayer",
+      "x": 38,
+      "y": 27,
+      "factionId": 1,
+      "ownerPlayerId": 14
+    },
+    {
+      "id": 32,
+      "type": "sprayer",
+      "x": 38,
+      "y": 27,
+      "factionId": 1,
+      "ownerPlayerId": 14
+    },
+    {
+      "id": 33,
+      "type": "nullifier",
+      "x": 38,
+      "y": 30,
+      "factionId": 1,
+      "ownerPlayerId": 14
+    },
+    {
+      "id": 34,
+      "type": "nullifier",
+      "x": 36,
+      "y": 31,
+      "factionId": 1,
+      "ownerPlayerId": 14
+    }
+  ],
+  "genealogy": [
+    {
+      "id": 1,
+      "type": "SPLIT",
+      "summary": "SPLIT: Cyberia fractured → True Cyberia (3), Fake Cyberia (1) (3 stayed)",
+      "timestamp": "2026-12-09T03:28:30.626Z"
+    }
+  ],
+  "clips": []
+}

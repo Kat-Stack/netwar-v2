@@ -1,0 +1,125 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>Netwar // Viewer Trigger Shop</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; font-family: system-ui, sans-serif; }
+    body {
+      background: #070b12; color: #e2e8f0; min-height: 100vh;
+      display: flex; align-items: center; justify-content: center; padding: 24px;
+    }
+    .card {
+      width: 440px; background: #0f172a; border: 1px solid #1e293b;
+      border-radius: 14px; padding: 22px; display: flex; flex-direction: column; gap: 14px;
+    }
+    h1 { font-size: 16px; text-transform: uppercase; letter-spacing: 0.08em; color: #38bdf8; }
+    .label { font-size: 11px; text-transform: uppercase; color: #64748b; margin-bottom: 4px; }
+    input, select {
+      width: 100%; background: #1e293b; color: #f8fafc; border: 1px solid #334155;
+      padding: 9px 10px; border-radius: 8px; font-size: 13px;
+    }
+    .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+    .item-btn {
+      background: #1e293b; border: 1px solid #334155; border-radius: 10px;
+      padding: 12px; text-align: left; cursor: pointer; color: #f8fafc;
+      display: flex; flex-direction: column; gap: 4px; transition: all 0.15s;
+    }
+    .item-btn:hover { background: #334155; border-color: #38bdf8; }
+    .item-btn.sabotage:hover { border-color: #ff2a6d; background: #4c0519; }
+    .price { font-size: 12px; font-weight: 700; color: #38bdf8; }
+    .sabotage .price { color: #fb7185; }
+    .desc { font-size: 11px; color: #94a3b8; line-height: 1.3; }
+    #feed { font-size: 12px; color: #94a3b8; border-top: 1px solid #1e293b; padding-top: 10px; max-height: 120px; overflow-y: auto; }
+    .feed-line { padding: 3px 0; color: #cbd5e1; }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <h1>⚡ Viewer Trigger Shop</h1>
+
+    <div>
+      <div class="label">Your Viewer Handle</div>
+      <input id="buyer-input" value="ChatWhale99" />
+    </div>
+
+    <div>
+      <div class="label">Target Streamer on Map</div>
+      <select id="target-select"></select>
+    </div>
+
+    <div class="grid">
+      <button class="item-btn" onclick="buy('surge')">
+        <strong>🌊 Ooze Surge</strong>
+        <span class="price">$25 (Mock)</span>
+        <span class="desc">Dumps a massive wave of friendly ooze on the streamer.</span>
+      </button>
+
+      <button class="item-btn" onclick="buy('shield')">
+        <strong>🛡️ Shield Dome</strong>
+        <span class="price">$50 (Mock)</span>
+        <span class="desc">Drops a protective dome directly on the streamer's node.</span>
+      </button>
+
+      <button class="item-btn sabotage" onclick="buy('sabotage')">
+        <strong>💣 Sabotage Pulse</strong>
+        <span class="price">$75 (Mock)</span>
+        <span class="desc">Vaporizes all ooze around a rival streamer's position.</span>
+      </button>
+
+      <button class="item-btn" onclick="buy('fund')">
+        <strong>💰 War Chest Drop</strong>
+        <span class="price">$100 (Mock)</span>
+        <span class="desc">Adds $100 directly to the streamer's faction War Chest.</span>
+      </button>
+    </div>
+
+    <div id="feed">No triggers fired yet.</div>
+  </div>
+
+  <script src="/socket.io/socket.io.js"></script>
+  <script>
+    const socket = io();
+    let factions = {}, players = [];
+
+    function renderTargets() {
+      const sel = document.getElementById('target-select');
+      const prev = sel.value;
+      sel.innerHTML = '';
+      const streamers = players.filter(p => p.role === 'streamer');
+      if (streamers.length === 0) {
+        sel.innerHTML = '<option value="">No streamers deployed yet</option>';
+        return;
+      }
+      for (const s of streamers) {
+        const facName = factions[s.faction_id]?.name || 'Unknown';
+        const status = s.x != null ? 'LIVE ON MAP' : 'NOT PLACED';
+        const opt = document.createElement('option');
+        opt.value = s.handle;
+        opt.textContent = `${s.handle} (${facName} — ${status})`;
+        sel.appendChild(opt);
+      }
+      if (prev) sel.value = prev;
+    }
+
+    socket.on('init', (d) => { factions = d.factions; players = d.players; renderTargets(); });
+    socket.on('metaUpdate', (d) => { factions = d.factions; players = d.players; renderTargets(); });
+
+    socket.on('overlayAlert', (a) => {
+      const feed = document.getElementById('feed');
+      const line = document.createElement('div');
+      line.className = 'feed-line';
+      line.textContent = a.message;
+      if (feed.textContent === 'No triggers fired yet.') feed.innerHTML = '';
+      feed.prepend(line);
+    });
+
+    window.buy = (item) => {
+      const targetHandle = document.getElementById('target-select').value;
+      const buyerName = document.getElementById('buyer-input').value;
+      if (!targetHandle) return alert('Deploy a streamer on the map first!');
+      socket.emit('viewerPurchase', { item, targetHandle, buyerName });
+    };
+  </script>
+</body>
+</html>
