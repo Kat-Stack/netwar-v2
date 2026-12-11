@@ -342,8 +342,11 @@ function convertFactionOoze(oldFactionId, newFactionId) {
 function clearMap() {
   ooze.fill(0);
   faction.fill(0);
+  nextOoze.fill(0);
+  nextFaction.fill(0);
   for (const hub of CITY_HUBS) hub.ownerFactionId = 0;
 }
+
 
 module.exports = {
   W, H, land, terrain, faction, CITY_HUBS,

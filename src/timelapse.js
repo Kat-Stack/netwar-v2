@@ -16,9 +16,14 @@ function recordSnapshot(state, sparseUint16) {
     palette[id] = { name: f.name, color: f.color };
   }
 
+  const streamers = state.players
+    .filter(p => p.role === 'streamer' && p.x != null)
+    .map(p => ({ handle: p.handle, x: p.x, y: p.y, factionId: p.faction_id }));
+
   const frame = {
     t: Date.now(),
     palette,
+    streamers,
     cells: Array.from(sparseUint16)
   };
 

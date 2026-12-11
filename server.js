@@ -349,11 +349,14 @@ io.on('connection', (socket) => {
     try {
       sim.clearMap();
       await clearMapDB();
+      sim.clearMap(); // Wipe anything re-emitted while waiting on Neon DB
+	  timelapse.clearSnapshots();
       broadcastWorldMeta();
     } catch (err) {
       console.error('resetMap error:', err);
     }
   });
+
 
   // --- Modular Viewer Shop Handler ---
   socket.on('viewerPurchase', async ({ itemId, targetHandle, buyerName }) => {

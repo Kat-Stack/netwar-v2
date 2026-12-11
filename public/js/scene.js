@@ -86,6 +86,7 @@ export class NetwarScene {
   }
 
   buildWorld({ W, H, terrain, land, clusters, hubs }) {
+	if (this.terrainMesh) return;
     this.W = W;
     this.H = H;
     this.terrainData = terrain;
@@ -96,6 +97,8 @@ export class NetwarScene {
     const tGeo = new THREE.PlaneGeometry(W, H, W - 1, H - 1);
     const tPos = tGeo.attributes.position;
     const tCol = new Float32Array(W * H * 3);
+
+
 
     this.totalLandCells = 0;
     for (let i = 0; i < W * H; i++) {

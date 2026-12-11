@@ -5,162 +5,266 @@ const $ = (id) => document.getElementById(id);
 
 let worldFactions = {};
 let worldPlayers = [];
+let worldHubs = [];
+let worldClips = [];
+let worldGenealogy = [];
+let worldNoosphere = { shares: {}, multipliers: {} };
 let worldCounts = {};
+let currentProposal = null;
 let me = null;
+
 let selectedTool = 'moveStreamer';
 let adminMode = false;
+let adminFactionId = null;
+let skyVisible = true;
 let tickOozeBuf = null;
 let tickFacBuf = null;
 
 // --- Helpers ---
-function getActiveFactions(factions, players) {
-  return Object.values(factions).filter((f) =>
-    players.some((p) => p.faction_id === f.id)
+function getActiveFactions() {
+  const withMembers = Object.values(worldFactions).filter((f) =>
+    worldPlayers.some((p) => p.faction_id === f.id)
   );
+  // Before anyone joins a fresh DB, show all factions so the panel isn't blank
+  return withMembers.length ? withMembers : Object.values(worldFactions);
 }
 
-function getAdminFactionId() {
-  return Number($('admin-faction')?.value) || me?.faction_id || Number(Object.keys(worldFactions)[0]);
+function getEffectiveFactionId() {
+  if (adminMode && adminFactionId && worldFactions[adminFactionId]) return adminFactionId;
+  return me?.faction_id || Number(Object.keys(worldFactions)[0]) || 1;
 }
 
-function showToast(msg, isError = false) {
+function showToast(msg) {
   const box = $('toast');
-  if (!box) return console.log(isError ? '[ERR]' : '[INFO]', msg);
+  if (!box) return;
   box.textContent = msg;
-  box.style.background = isError ? '#991b1b' : '#0f172a';
-  box.style.borderColor = isError ? '#ef4444' : '#38bdf8';
-  box.style.display = 'block';
+  box.classList.add('show');
   clearTimeout(box._t);
-  box._t = setTimeout(() => { box.style.display = 'none'; }, 3500);
+  box._t = setTimeout(() => box.classList.remove('show'), 3500);
 }
 
 // --- 3D Scene ---
 const scene = new NetwarScene((x, y) => {
-  if (!me) return;
+  if (!me) return showToast('Deploy to the map first.');
   socket.emit('mapAction', {
     tool: selectedTool,
     x,
     y,
     adminMode,
-    adminFactionId: getAdminFactionId()
+    adminFactionId: getEffectiveFactionId()
   });
 });
 
+// --- Tool Access ---
+function updateToolAccess() {
+  document.querySelectorAll('.tool-btn').forEach((btn) => {
+    const tool = btn.dataset.tool;
+    if (adminMode) {
+      btn.disabled = false;
+    } else if (tool === 'spawnBotStreamer') {
+      btn.disabled = true;
+    } else if (tool === 'moveStreamer') {
+      btn.disabled = !me || me.role !== 'streamer';
+    } else if (tool === 'nullifier' || tool === 'shield' || tool === 'sprayer') {
+      btn.disabled = !me || me.role !== 'mod';
+    } else {
+      btn.disabled = !me;
+    }
+  });
+}
+
+function selectTool(tool) {
+  selectedTool = tool;
+  document.querySelectorAll('.tool-btn').forEach((b) => {
+    b.classList.toggle('active', b.dataset.tool === tool);
+  });
+}
+
 // --- Renderers ---
 function renderLoginFactions() {
-  const sel = $('login-faction');
+  const sel = $('faction-select');
   if (!sel) return;
   const prev = sel.value;
-  sel.innerHTML = '';
-  for (const f of Object.values(worldFactions)) {
-    const opt = document.createElement('option');
-    opt.value = f.id;
-    opt.textContent = f.name;
-    sel.appendChild(opt);
-  }
-  if (prev) sel.value = prev;
+  // Keep ALL factions (including 0-member ones) joinable on game start
+  sel.innerHTML = Object.values(worldFactions)
+    .map((f) => {
+      const count = worldPlayers.filter((p) => p.faction_id === f.id).length;
+      return `<option value="${f.id}">${f.name} (${count} members)</option>`;
+    })
+    .join('');
+  if (prev && worldFactions[prev]) sel.value = prev;
 }
 
-function renderAdminFactions() {
-  const sel = $('admin-faction');
-  if (!sel) return;
-  const prev = sel.value;
-  sel.innerHTML = '';
-  for (const f of Object.values(worldFactions)) {
-    const opt = document.createElement('option');
-    opt.value = f.id;
-    opt.textContent = f.name;
-    sel.appendChild(opt);
-  }
-  if (prev) sel.value = prev;
-}
-
-function renderMergeTargets() {
-  const sel = $('merge-target');
-  if (!sel) return;
-  const prev = sel.value;
-  sel.innerHTML = '';
-  const myFacId = adminMode ? getAdminFactionId() : me?.faction_id;
-  const active = getActiveFactions(worldFactions, worldPlayers).filter(
-    (f) => f.id !== myFacId
+function renderFactionList() {
+  const el = $('faction-list');
+  if (!el) return;
+  const active = getActiveFactions().sort(
+    (a, b) => (worldCounts[b.id] || 0) - (worldCounts[a.id] || 0)
   );
-  for (const f of active) {
-    const opt = document.createElement('option');
-    opt.value = f.id;
-    opt.textContent = f.name;
-    sel.appendChild(opt);
-  }
-  if (prev) sel.value = prev;
-}
 
-function renderLeaderboard() {
-  const list = $('leaderboard');
-  if (!list) return;
-  const active = getActiveFactions(worldFactions, worldPlayers);
-  active.sort((a, b) => (worldCounts[b.id] || 0) - (worldCounts[a.id] || 0));
-
-  list.innerHTML = active
+  el.innerHTML = active
     .map((f) => {
       const cells = worldCounts[f.id] || 0;
-      const pct = ((cells / Math.max(1, scene.totalLandCells)) * 100).toFixed(1);
-      const count = worldPlayers.filter((p) => p.faction_id === f.id).length;
+      const groundPct = ((cells / Math.max(1, scene.totalLandCells)) * 100).toFixed(1);
+      const skyPct = ((worldNoosphere.shares?.[f.id] || 0) * 100).toFixed(0);
+      const mult = worldNoosphere.multipliers?.[f.id] || 1.0;
+      const members = worldPlayers.filter((p) => p.faction_id === f.id).length;
+      const isMine = me && me.faction_id === f.id;
+      const isAdminSel = adminMode && getEffectiveFactionId() === f.id;
+
       return `
-        <div class="lb-row" style="border-left: 3px solid ${f.color}; padding-left: 8px; margin-bottom: 6px;">
-          <div style="display:flex; justify-content:space-between; font-weight:600;">
-            <span>${f.name} (${count})</span>
-            <span>${pct}%</span>
+        <div class="faction-item ${isMine ? 'mine' : ''} ${isAdminSel ? 'admin-selected' : ''}" data-fid="${f.id}">
+          <div class="f-top">
+            <span><span class="swatch" style="background:${f.color};"></span>${f.name} (${members})</span>
+            <span>$${f.war_chest || 0}</span>
           </div>
-          <div style="font-size:11px; color:#94a3b8;">War Chest: $${f.war_chest || 0}</div>
+          <div class="f-sub">
+            <span>US: ${groundPct}%</span>
+            <span>Sky: ${skyPct}% (${mult}x)</span>
+          </div>
+        </div>
+      `;
+    })
+    .join('');
+
+  el.querySelectorAll('.faction-item').forEach((row) => {
+    row.onclick = () => {
+      if (!adminMode) return;
+      adminFactionId = Number(row.dataset.fid);
+      renderFactionList();
+      showToast(`Admin acting as ${worldFactions[adminFactionId]?.name}`);
+    };
+  });
+}
+
+function renderPlayerCard() {
+  const card = $('player-card');
+  if (!card) return;
+  if (!me) {
+    card.textContent = 'Not logged in';
+    return;
+  }
+  const fac = worldFactions[me.faction_id];
+  const overlayUrl = `/overlay/${encodeURIComponent(me.handle)}`;
+  card.innerHTML = `
+    <div>
+      <strong>${me.handle}</strong>
+      <span class="role-badge">${me.role}</span>
+    </div>
+    <div style="color:${fac?.color || '#94a3b8'}; font-weight:600; margin-top:2px;">
+      ${fac?.name || 'No Faction'} &bull; War Chest: $${fac?.war_chest || 0}
+    </div>
+    <div style="display:flex; gap:10px; flex-wrap:wrap; margin-top:6px; font-size:11px;">
+      <a href="/shop" target="_blank" style="color:#4ade80;">Shop &#8599;</a>
+      <a href="/clips" target="_blank" style="color:#38bdf8;">Clips &#8599;</a>
+      <a href="/timelapse" target="_blank" style="color:#fbbf24;">Timelapse &#8599;</a>
+      <a href="${overlayUrl}" target="_blank" style="color:#c084fc;">OBS Overlay &#8599;</a>
+    </div>
+  `;
+}
+
+function renderHubs() {
+  const el = $('hub-list');
+  if (!el) return;
+  el.innerHTML = worldHubs
+    .map((h) => {
+      const owner = h.ownerFactionId ? worldFactions[h.ownerFactionId] : null;
+      return `
+        <div class="hub-pill">
+          <span><strong>${h.name}</strong> <span style="color:#64748b;">(${h.desc})</span></span>
+          <span style="color:${owner ? owner.color : '#64748b'}; font-weight:600;">
+            ${owner ? owner.name : 'Neutral'}
+          </span>
         </div>
       `;
     })
     .join('');
 }
 
-function renderProposal(proposal) {
-  const box = $('proposal-box');
-  if (!box) return;
-  if (!proposal) {
-    box.style.display = 'none';
-    box.innerHTML = '';
+function renderClipsLog() {
+  const el = $('clip-log');
+  if (!el) return;
+  if (!worldClips.length) {
+    el.innerHTML = '<div class="hint">No clips launched yet.</div>';
+    return;
+  }
+  el.innerHTML = [...worldClips]
+    .slice(-6)
+    .reverse()
+    .map((c) => {
+      const fac = worldFactions[c.factionId];
+      return `
+        <div class="log-item">
+          <span style="color:${fac?.color || '#38bdf8'}; font-weight:600;">[${c.cluster}]</span>
+          ${c.title} <span style="color:#64748b;">— ${c.author}</span>
+        </div>
+      `;
+    })
+    .join('');
+}
+
+function renderGenealogy() {
+  const el = $('genealogy-log');
+  if (!el) return;
+  if (!worldGenealogy.length) {
+    el.innerHTML = '<div class="hint">No diplomacy events yet.</div>';
+    return;
+  }
+  el.innerHTML = worldGenealogy
+    .slice(0, 12)
+    .map((g) => `<div class="log-item">${g.message || g}</div>`)
+    .join('');
+}
+
+function renderProposal() {
+  const modal = $('vote-modal');
+  const resolveBtn = $('admin-resolve-btn');
+  if (resolveBtn) {
+    resolveBtn.style.display = adminMode && currentProposal ? 'block' : 'none';
+  }
+  if (!modal) return;
+
+  if (!currentProposal) {
+    modal.classList.add('hidden');
     return;
   }
 
-  const secs = Math.max(0, Math.ceil((proposal.endsAt - Date.now()) / 1000));
-  const canVote = me && proposal.affectedFactions.includes(me.faction_id);
-  const myVote = me ? proposal.votes[me.id] : null;
+  modal.classList.remove('hidden');
+  const p = currentProposal;
+  const secs = Math.max(0, Math.ceil((p.endsAt - Date.now()) / 1000));
+  const facNames = p.affectedFactions.map((id) => worldFactions[id]?.name || `#${id}`).join(' + ');
 
-  const buttons = canVote
-    ? proposal.options
-        .map(
-          (opt) =>
-            `<button class="vote-btn" data-choice="${opt}" style="margin:4px 4px 0 0; ${
-              myVote === opt ? 'outline:2px solid #38bdf8;' : ''
-            }">${proposal.type === 'MERGE' ? `YES: ${opt}` : opt}</button>`
-        )
-        .join('')
-    : '<div style="font-size:11px; color:#94a3b8;">Spectating vote...</div>';
+  $('vote-title').textContent = p.type === 'SPLIT' ? `Schism Vote: ${facNames}` : `Merge Vote: ${facNames}`;
+  $('vote-desc').textContent = `Proposed by ${p.initiatorHandle}`;
+  $('vote-timer').textContent = `${secs}s remaining`;
 
-  box.style.display = 'block';
-  box.innerHTML = `
-    <div style="font-weight:700; color:#fbbf24;">${proposal.type} VOTE (${secs}s)</div>
-    <div style="font-size:12px; margin:4px 0;">Proposed by ${proposal.initiatorHandle}</div>
-    <div>${buttons}</div>
-  `;
+  const canVote = me && p.affectedFactions.includes(me.faction_id);
+  const myVote = me ? p.votes[me.id] : null;
+  const optsEl = $('vote-options');
 
-  box.querySelectorAll('.vote-btn').forEach((btn) => {
-    btn.onclick = () => socket.emit('castVote', { choice: btn.dataset.choice });
-  });
+  if (canVote) {
+    const choices = p.type === 'MERGE'
+      ? [{ label: `YES — Unite as "${p.options[0]}"`, val: p.options[0] }, { label: 'NO — Reject Merge', val: '__NO__' }]
+      : p.options.map((opt) => ({ label: `Join "${opt}"`, val: opt }));
+
+    optsEl.innerHTML = choices
+      .map((c) => `<button class="vote-btn ${myVote === c.val ? 'active' : ''}" data-val="${c.val}">${c.label}</button>`)
+      .join('');
+
+    optsEl.querySelectorAll('.vote-btn').forEach((btn) => {
+      btn.onclick = () => socket.emit('castVote', { choice: btn.dataset.val });
+    });
+  } else {
+    optsEl.innerHTML = '<div class="hint">Spectating vote (your faction is not part of this vote).</div>';
+  }
+
+  const totalVotes = Object.keys(p.votes || {}).length;
+  $('vote-status').textContent = `${totalVotes} vote(s) cast so far.`;
 }
 
-function renderGenealogy(genealogy) {
-  const feed = $('event-feed') || $('genealogy-feed');
-  if (!feed || !genealogy) return;
-  feed.innerHTML = genealogy
-    .slice(0, 15)
-    .map((e) => `<div style="font-size:11px; margin-bottom:4px; color:#cbd5e1;">${e.message || e}</div>`)
-    .join('');
-}
+setInterval(() => {
+  if (currentProposal) renderProposal();
+}, 1000);
 
 function applyMeta(payload) {
   if (payload.factions) {
@@ -174,17 +278,23 @@ function applyMeta(payload) {
       if (updated) me = updated;
     }
   }
-  if (payload.clips) scene.renderClips(payload.clips, worldFactions);
-  if (payload.genealogy) renderGenealogy(payload.genealogy);
-  if (payload.prizePool != null && $('prize-pool')) {
-    $('prize-pool').textContent = `$${payload.prizePool}`;
+  if (payload.hubs) worldHubs = payload.hubs;
+  if (payload.clips) {
+    worldClips = payload.clips;
+    scene.renderClips(worldClips, worldFactions);
   }
+  if (payload.genealogy) worldGenealogy = payload.genealogy;
+  if (payload.noosphere) worldNoosphere = payload.noosphere;
+  currentProposal = payload.proposal || null;
 
   renderLoginFactions();
-  renderAdminFactions();
-  renderMergeTargets();
-  renderLeaderboard();
-  renderProposal(payload.proposal || null);
+  renderFactionList();
+  renderPlayerCard();
+  renderHubs();
+  renderClipsLog();
+  renderGenealogy();
+  renderProposal();
+  updateToolAccess();
 }
 
 // --- Socket Listeners ---
@@ -198,10 +308,18 @@ socket.on('init', (payload) => {
     hubs: payload.hubs
   });
 
-  if (payload.discordUser && $('login-handle') && !$('login-handle').value) {
-    $('login-handle').value = payload.discordUser.username;
+  if (payload.discordUser) {
+    if ($('discord-login-btn')) $('discord-login-btn').style.display = 'none';
+    if ($('discord-status')) {
+      $('discord-status').style.display = 'block';
+      $('discord-status').textContent = `Discord connected: ${payload.discordUser.username}`;
+    }
+    if ($('handle-input') && !$('handle-input').value) {
+      $('handle-input').value = payload.discordUser.username;
+    }
   }
 
+  if (payload.paused && $('pause-btn')) $('pause-btn').textContent = 'Resume';
   applyMeta(payload);
 });
 
@@ -233,92 +351,125 @@ socket.on('tick', (data) => {
   worldCounts = scene.updateOoze(tickOozeBuf, tickFacBuf);
   if (data.structures) scene.renderStructures(data.structures, worldFactions);
   if (data.streamers) scene.renderStreamers(data.streamers, worldFactions);
-  if (data.hubs) scene.updateHubColors(data.hubs, worldFactions);
-  renderLeaderboard();
+  if (data.hubs) {
+    worldHubs = data.hubs;
+    scene.updateHubColors(worldHubs, worldFactions);
+    renderHubs();
+  }
+  renderFactionList();
 });
 
 socket.on('clipBeam', (clip) => scene.spawnBeam(clip, worldFactions));
-socket.on('toast', (msg) => showToast(msg, false));
-socket.on('errorMsg', (msg) => showToast(msg, true));
-
+socket.on('toast', (msg) => showToast(msg));
 socket.on('pauseState', (isPaused) => {
   if ($('pause-btn')) $('pause-btn').textContent = isPaused ? 'Resume' : 'Pause';
 });
 
 socket.on('loggedIn', (player) => {
   me = player;
-  if ($('login-modal')) $('login-modal').style.display = 'none';
-  if ($('player-badge')) $('player-badge').textContent = `${player.handle} (${player.role})`;
-  renderMergeTargets();
-  showToast(`Deployed as ${player.handle}`);
+  if (!adminFactionId) adminFactionId = player.faction_id;
+  if ($('login-modal')) $('login-modal').classList.add('hidden');
+  if (me.role === 'mod' && selectedTool === 'moveStreamer') selectTool('nullifier');
+  updateToolAccess();
+  renderPlayerCard();
+  renderFactionList();
+  renderProposal();
+  showToast(`Deployed as ${player.handle} (${player.role})`);
 });
 
-// --- UI Controls ---
-if ($('login-btn')) {
-  $('login-btn').onclick = () => {
-    const handle = $('login-handle')?.value.trim();
-    const role = $('login-role')?.value || 'streamer';
-    const factionId = Number($('login-faction')?.value);
-    const newFactionName = $('login-new-faction')?.value.trim() || '';
-    if (!handle) return showToast('Enter a handle first.', true);
-    socket.emit('login', { handle, role, factionId, newFactionName });
-  };
-}
+// --- UI Event Bindings ---
+$('login-submit').onclick = () => {
+  const handle = $('handle-input').value.trim();
+  const role = $('role-select').value;
+  const factionId = Number($('faction-select').value);
+  const newFactionName = $('new-faction-input').value.trim();
+  if (!handle) return showToast('Enter a handle first.');
+  socket.emit('login', { handle, role, factionId, newFactionName });
+};
 
-document.querySelectorAll('[data-tool]').forEach((btn) => {
+$('admin-toggle').onclick = () => {
+  adminMode = !adminMode;
+  if (adminMode && !adminFactionId) adminFactionId = getEffectiveFactionId();
+  $('admin-toggle').textContent = `⚡ Admin God Mode: ${adminMode ? 'ON' : 'OFF'}`;
+  $('admin-toggle').classList.toggle('admin-on', adminMode);
+  $('admin-panel').classList.toggle('hidden', !adminMode);
+  updateToolAccess();
+  renderFactionList();
+  renderProposal();
+};
+
+$('admin-resolve-btn').onclick = () => socket.emit('forceResolveProposal');
+
+document.querySelectorAll('.tool-btn').forEach((btn) => {
   btn.onclick = () => {
-    selectedTool = btn.dataset.tool === 'move' ? 'moveStreamer' : btn.dataset.tool;
-    document.querySelectorAll('[data-tool]').forEach((b) => b.classList.remove('active'));
-    btn.classList.add('active');
+    if (btn.disabled) return;
+    selectTool(btn.dataset.tool);
   };
 });
 
-if ($('split-btn')) {
-  $('split-btn').onclick = () => {
-    const raw = $('split-names')?.value || '';
-    const splinterNames = raw.split(',').map((s) => s.trim()).filter(Boolean);
-    socket.emit('proposeSplit', {
-      splinterNames,
-      adminMode,
-      adminFactionId: getAdminFactionId()
-    });
-  };
-}
+$('sky-btn').onclick = () => {
+  skyVisible = !skyVisible;
+  scene.setSkyVisible(skyVisible);
+  $('sky-btn').textContent = `3D Sky: ${skyVisible ? 'ON' : 'OFF'}`;
+  $('sky-btn').classList.toggle('active', skyVisible);
+};
 
-if ($('merge-btn')) {
-  $('merge-btn').onclick = () => {
-    const targetFactionId = Number($('merge-target')?.value);
-    const mergedName = $('merge-name')?.value.trim();
-    socket.emit('proposeMerge', {
-      targetFactionId,
-      mergedName,
-      adminMode,
-      adminFactionId: getAdminFactionId()
-    });
-  };
-}
+$('pause-btn').onclick = () => socket.emit('togglePause');
+$('reset-btn').onclick = () => {
+  if (confirm('Clear all ooze, towers, and clips?')) socket.emit('resetMap');
+};
 
-if ($('donate-btn')) {
-  $('donate-btn').onclick = () => {
-    socket.emit('donateWarChest', { adminMode, adminFactionId: getAdminFactionId() });
-  };
-}
+$('clip-btn').onclick = () => {
+  const title = $('clip-input').value.trim();
+  if (!title) return showToast('Enter a clip headline first.');
+  socket.emit('submitClip', {
+    title,
+    adminMode,
+    adminFactionId: getEffectiveFactionId()
+  });
+  $('clip-input').value = '';
+};
 
-if ($('toggle-sky')) {
-  $('toggle-sky').onchange = (e) => scene.setSkyVisible(e.target.checked);
-}
+$('donate-btn').onclick = () => {
+  if (!me) return showToast('Log in first.');
+  socket.emit('donateWarChest', { adminMode, adminFactionId: getEffectiveFactionId() });
+  showToast('+$100 added to War Chest!');
+};
 
-if ($('pause-btn')) {
-  $('pause-btn').onclick = () => socket.emit('togglePause');
-}
+$('split-btn').onclick = () => {
+  if (!me) return showToast('Log in first.');
+  const raw = prompt('Enter 2–4 splinter faction names (comma-separated):', 'Splinter A, Splinter B');
+  if (!raw) return;
+  const splinterNames = raw.split(',').map((s) => s.trim()).filter(Boolean);
+  socket.emit('proposeSplit', {
+    splinterNames,
+    adminMode,
+    adminFactionId: getEffectiveFactionId()
+  });
+};
 
-if ($('reset-btn')) {
-  $('reset-btn').onclick = () => socket.emit('resetMap');
-}
+$('merge-btn').onclick = () => {
+  if (!me) return showToast('Log in first.');
+  const sourceId = getEffectiveFactionId();
+  const candidates = getActiveFactions().filter((f) => f.id !== sourceId);
+  if (!candidates.length) return showToast('No other active factions to merge with.');
 
-if ($('admin-toggle')) {
-  $('admin-toggle').onchange = (e) => {
-    adminMode = e.target.checked;
-    renderMergeTargets();
-  };
-}
+  const menu = candidates.map((f, i) => `${i + 1}. ${f.name}`).join('\n');
+  const pickStr = prompt(`Pick a faction number to merge with:\n${menu}`, '1');
+  if (!pickStr) return;
+  const target = candidates[Number(pickStr) - 1];
+  if (!target) return showToast('Invalid faction selection.');
+
+  const mergedName = prompt(
+    `Enter name for the united faction (${worldFactions[sourceId]?.name} + ${target.name}):`,
+    `${worldFactions[sourceId]?.name}-${target.name}`.slice(0, 24)
+  );
+  if (!mergedName) return;
+
+  socket.emit('proposeMerge', {
+    targetFactionId: target.id,
+    mergedName,
+    adminMode,
+    adminFactionId: sourceId
+  });
+};

@@ -123,8 +123,25 @@
       currentProposal = data.proposal;
       renderOverlay();
     });
-
     socket.on('tick', (data) => {
+      const p = getPlayer();
+      if (!p || !data.sparse) return;
+      const bytes = data.sparse instanceof ArrayBuffer
+        ? new Uint8Array(data.sparse)
+        : new Uint8Array(data.sparse.buffer, data.sparse.byteOffset, data.sparse.byteLength);
+      const view = new Uint16Array(bytes.buffer, bytes.byteOffset, Math.floor(bytes.byteLength / 2));
+
+      let count = 0;
+      for (let i = 0; i < view.length; i += 2) {
+        const packed = view[i + 1];
+        const facId = packed >> 8;
+        const amt = packed & 0xff;
+        if (amt > 1 && facId === p.faction_id) count++;
+      }
+      groundPct = (count / totalLand) * 100;
+      document.getElementById('ov-ground').textContent = `${groundPct.toFixed(1)}%`;
+    });
+
       const p = getPlayer();
       if (!p) return;
       const packed = new Uint8Array(data.ooze);
