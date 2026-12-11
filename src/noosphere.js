@@ -60,8 +60,10 @@ function getNoosphereStats(state) {
   const counts = {};
   let total = 0;
   for (const clip of state.clips) {
-    counts[clip.factionId] = (counts[clip.factionId] || 0) + (clip.weight || 1);
-    total += (clip.weight || 1);
+    // Base weight (1, or 2 with NYC/LA Media Hub) + 0.5 per upvote
+    const power = (clip.weight || 1) + (clip.upvotes || 0) * 0.5;
+    counts[clip.factionId] = (counts[clip.factionId] || 0) + power;
+    total += power;
   }
   const shares = {};
   const multipliers = {};

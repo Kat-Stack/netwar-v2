@@ -267,6 +267,14 @@ export class NetwarScene {
         );
         mesh.position.set(s.x - this.W / 2, h + 0.2, s.y - this.H / 2);
       }
+		else if (s.type === 'mesh_node') {
+        mesh = new THREE.Mesh(
+          new THREE.DodecahedronGeometry(1.6),
+          new THREE.MeshStandardMaterial({ color: col, emissive: col, emissiveIntensity: 0.9, wireframe: true })
+        );
+        mesh.position.set(s.x - this.W / 2, h + 2.6, s.y - this.H / 2);
+      }
+
       if (mesh) this.structGroup.add(mesh);
     }
   }

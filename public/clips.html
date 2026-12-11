@@ -1,0 +1,120 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>Netwar V2 // Noosphere Clip Arena</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; font-family: system-ui, sans-serif; }
+    body { background: #070b12; color: #e2e8f0; padding: 24px; max-width: 820px; margin: 0 auto; }
+    header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 20px; border-bottom: 1px solid #1e293b; padding-bottom: 14px; }
+    h1 { font-size: 18px; letter-spacing: 0.06em; text-transform: uppercase; color: #38bdf8; }
+    a { color: #38bdf8; text-decoration: none; font-size: 13px; }
+    .card { background: #0f172a; border: 1px solid #1e293b; border-radius: 10px; padding: 16px; margin-bottom: 16px; }
+    .form-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 10px; }
+    input, select, button {
+      background: #1e293b; color: #e2e8f0; border: 1px solid #334155;
+      padding: 9px 10px; border-radius: 6px; font-size: 13px; width: 100%;
+    }
+    button { cursor: pointer; font-weight: 600; transition: all 0.15s; }
+    button.primary { background: #0284c7; border-color: #38bdf8; color: #fff; }
+    button.primary:hover { background: #0369a1; }
+    .clip-row {
+      display: flex; justify-content: space-between; align-items: center; gap: 14px;
+      background: #0f172a; border: 1px solid #1e293b; border-radius: 8px; padding: 12px 14px; margin-bottom: 10px;
+    }
+    .clip-meta { font-size: 12px; color: #94a3b8; margin-top: 4px; display: flex; gap: 10px; flex-wrap: wrap; }
+    .badge { padding: 2px 7px; border-radius: 4px; font-size: 11px; font-weight: 700; color: #070b12; }
+    .upvote-btn { width: auto; min-width: 78px; background: #1e293b; border-color: #38bdf8; color: #38bdf8; }
+    .upvote-btn:hover { background: #0c4a6e; color: #fff; }
+    .upvote-btn.voted { opacity: 0.5; cursor: default; }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>Netwar V2 // Noosphere Clip Arena</h1>
+    <a href="/">&larr; Back to 3D War Map</a>
+  </header>
+
+  <div class="card">
+    <div style="font-size:12px; text-transform:uppercase; color:#94a3b8; margin-bottom:10px;">Submit Clip to 3D Sky</div>
+    <div class="form-grid">
+      <input id="author-input" placeholder="Your Handle (optional)" />
+      <select id="faction-select"></select>
+    </div>
+    <div class="form-grid">
+      <input id="title-input" placeholder="Clip Headline (drives 3D sky clustering)" />
+      <input id="url-input" placeholder="Clip URL (Kick / Twitch / YouTube / X)" />
+    </div>
+    <button id="submit-btn" class="primary">Launch Clip to Noosphere &uarr;</button>
+  </div>
+
+  <div id="feed"></div>
+
+  <script src="/socket.io/socket.io.js"></script>
+  <script>
+    const socket = io();
+    let factions = {}, clips = [];
+    const votedIds = new Set(JSON.parse(localStorage.getItem('netwar_voted_clips') || '[]'));
+
+    function render() {
+      const sel = document.getElementById('faction-select');
+      const prev = sel.value;
+      sel.innerHTML = Object.values(factions).map(f => `<option value="${f.id}">${f.name}</option>`).join('');
+      if (prev && factions[prev]) sel.value = prev;
+
+      const sorted = [...clips].sort((a, b) => (b.upvotes || 0) - (a.upvotes || 0) || b.id - a.id);
+      const feed = document.getElementById('feed');
+
+      if (!sorted.length) {
+        feed.innerHTML = '<div style="color:#64748b; text-align:center; padding:30px;">No clips in the Noosphere yet. Launch the first one above.</div>';
+        return;
+      }
+
+      feed.innerHTML = sorted.map(c => {
+        const fac = factions[c.factionId] || { name: 'Unknown', color: '#94a3b8' };
+        const hasVoted = votedIds.has(c.id);
+        const linkHtml = c.url ? `<a href="${c.url}" target="_blank" rel="noopener">Watch Clip &#8599;</a>` : '';
+        return `
+          <div class="clip-row">
+            <div>
+              <div style="font-size:15px; font-weight:600;">${c.title}</div>
+              <div class="clip-meta">
+                <span class="badge" style="background:${fac.color};">${fac.name}</span>
+                <span>by <strong>${c.author}</strong></span>
+                <span>Cluster: ${c.cluster}</span>
+                ${c.weight > 1 ? '<span style="color:#fbbf24;">2x Media Hub</span>' : ''}
+                ${linkHtml}
+              </div>
+            </div>
+            <button class="upvote-btn ${hasVoted ? 'voted' : ''}" onclick="upvote(${c.id})" ${hasVoted ? 'disabled' : ''}>
+              ▲ ${c.upvotes || 0}
+            </button>
+          </div>
+        `;
+      }).join('');
+    }
+
+    window.upvote = (id) => {
+      if (votedIds.has(id)) return;
+      votedIds.add(id);
+      localStorage.setItem('netwar_voted_clips', JSON.stringify([...votedIds]));
+      socket.emit('upvoteClip', { clipId: id });
+      render();
+    };
+
+    document.getElementById('submit-btn').onclick = () => {
+      const title = document.getElementById('title-input').value.trim();
+      const url = document.getElementById('url-input').value.trim();
+      const factionId = document.getElementById('faction-select').value;
+      const authorName = document.getElementById('author-input').value.trim();
+      if (!title) return alert('Enter a clip headline!');
+      socket.emit('submitClip', { title, url, factionId, authorName });
+      document.getElementById('title-input').value = '';
+      document.getElementById('url-input').value = '';
+    };
+
+    socket.on('init', (data) => { factions = data.factions; clips = data.clips || []; render(); });
+    socket.on('metaUpdate', (data) => { factions = data.factions; clips = data.clips || []; render(); });
+  </script>
+</body>
+</html>

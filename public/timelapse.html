@@ -1,0 +1,209 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>Netwar V2 // Match Timelapse</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; font-family: system-ui, sans-serif; }
+    body { background: #070b12; color: #e2e8f0; display: flex; flex-direction: column; align-items: center; padding: 20px; gap: 14px; }
+    header { width: 100%; max-width: 980px; display: flex; justify-content: space-between; align-items: center; }
+    h1 { font-size: 17px; letter-spacing: 0.08em; text-transform: uppercase; color: #38bdf8; }
+    canvas { background: #0b1324; border: 1px solid #1e293b; border-radius: 10px; width: 100%; max-width: 980px; image-rendering: pixelated; }
+    .controls { width: 100%; max-width: 980px; display: flex; gap: 10px; align-items: center; background: #0f172a; padding: 12px; border-radius: 10px; border: 1px solid #1e293b; }
+    button, select { background: #1e293b; color: #f8fafc; border: 1px solid #334155; padding: 8px 12px; border-radius: 6px; cursor: pointer; font-weight: 600; font-size: 13px; }
+    button.primary { background: #0284c7; border-color: #0284c7; }
+    button.record { background: #be123c; border-color: #be123c; }
+    input[type="range"] { flex: 1; }
+    #meta { font-size: 12px; color: #94a3b8; min-width: 150px; text-align: right; }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>Netwar V2 // Match Timelapse</h1>
+    <a href="/" style="color:#38bdf8; text-decoration:none; font-size:13px;">&larr; Back to Map</a>
+  </header>
+
+  <canvas id="cv" width="980" height="588"></canvas>
+
+  <div class="controls">
+    <button id="play-btn" class="primary">Play</button>
+    <select id="speed-sel">
+      <option value="250">1x (4 fps)</option>
+      <option value="100" selected>2.5x (10 fps)</option>
+      <option value="40">6x (25 fps)</option>
+    </select>
+	<select id="player-sel">
+  <option value="">Full Match (All)</option>
+</select>
+
+    <input id="scrubber" type="range" min="0" max="0" value="0" />
+    <span id="meta">Loading...</span>
+    <button id="rec-btn" class="record">Export WebM</button>
+  </div>
+
+  <script>
+    const cv = document.getElementById('cv');
+    const ctx = cv.getContext('2d');
+    const playBtn = document.getElementById('play-btn');
+    const speedSel = document.getElementById('speed-sel');
+    const scrubber = document.getElementById('scrubber');
+    const meta = document.getElementById('meta');
+    const recBtn = document.getElementById('rec-btn');
+	
+	const playerSel = document.getElementById('player-sel');
+let activeFrames = [];
+
+function applyFilter() {
+  stop();
+  const target = playerSel.value;
+  activeFrames = target
+    ? data.frames.filter(f => (f.streamers || []).some(s => s.handle === target))
+    : data.frames;
+  idx = 0;
+  scrubber.max = Math.max(0, activeFrames.length - 1);
+  if (activeFrames.length) drawFrame(0);
+  else meta.textContent = 'No frames for this player yet';
+}
+
+playerSel.onchange = applyFilter;
+
+
+    let data = null;
+    let idx = 0;
+    let playing = false;
+    let timer = null;
+
+    function drawFrame(frameIndex) {
+      if (!data || !data.frames.length) return;
+      const { W, H, land, terrain, frames } = data;
+      const frame = frames[frameIndex];
+      const scaleX = cv.width / W;
+      const scaleY = cv.height / H;
+	  const target = playerSel.value;
+if (target && frame.streamers) {
+  const me = frame.streamers.find(s => s.handle === target);
+  if (me) {
+    ctx.strokeStyle = '#ffffff';
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.arc(me.x * scaleX, me.y * scaleY, 10, 0, Math.PI * 2);
+    ctx.stroke();
+  }
+}
+
+
+      // Base terrain
+      ctx.fillStyle = '#0b1324';
+      ctx.fillRect(0, 0, cv.width, cv.height);
+
+      for (let y = 0; y < H; y++) {
+        for (let x = 0; x < W; x++) {
+          const i = y * W + x;
+          if (!land[i]) continue;
+          const h = terrain[i];
+          ctx.fillStyle = h > 9 ? '#64748b' : h > 5 ? '#334155' : '#1e293b';
+          ctx.fillRect(x * scaleX, y * scaleY, Math.ceil(scaleX), Math.ceil(scaleY));
+        }
+      }
+
+      // Sparse ooze cells
+      const cells = frame.cells;
+      for (let k = 0; k < cells.length; k += 2) {
+        const cellIdx = cells[k];
+        const packed = cells[k + 1];
+        const facId = packed >> 8;
+        const amt = (packed & 0xff) / 255;
+        const x = cellIdx % W;
+        const y = Math.floor(cellIdx / W);
+        const col = frame.palette[facId]?.color || '#ffffff';
+
+        ctx.globalAlpha = Math.min(1, 0.35 + amt * 0.65);
+        ctx.fillStyle = col;
+        ctx.fillRect(x * scaleX, y * scaleY, Math.ceil(scaleX), Math.ceil(scaleY));
+      }
+      ctx.globalAlpha = 1;
+
+      // Timestamp overlay
+      const ts = new Date(frame.t).toLocaleTimeString();
+      ctx.fillStyle = 'rgba(7, 11, 18, 0.75)';
+      ctx.fillRect(12, 12, 230, 32);
+      ctx.fillStyle = '#f8fafc';
+      ctx.font = 'bold 14px system-ui, sans-serif';
+      ctx.fillText(`NETWAR V2  |  ${ts}`, 22, 33);
+
+      scrubber.value = frameIndex;
+      meta.textContent = `Frame ${frameIndex + 1} / ${frames.length}`;
+    }
+
+    function stop() {
+      playing = false;
+      clearInterval(timer);
+      playBtn.textContent = 'Play';
+    }
+
+    function start(onEnd) {
+      if (!data?.frames.length) return;
+      playing = true;
+      playBtn.textContent = 'Pause';
+      clearInterval(timer);
+      timer = setInterval(() => {
+        drawFrame(idx);
+        idx++;
+        if (idx >= data.frames.length) {
+          idx = 0;
+          if (onEnd) { stop(); onEnd(); }
+        }
+      }, Number(speedSel.value));
+    }
+
+    playBtn.onclick = () => (playing ? stop() : start());
+    speedSel.onchange = () => { if (playing) start(); };
+    scrubber.oninput = (e) => { stop(); idx = Number(e.target.value); drawFrame(idx); };
+
+    recBtn.onclick = () => {
+      if (!data?.frames.length) return alert('No frames recorded yet!');
+      stop();
+      idx = 0;
+      const stream = cv.captureStream(30);
+      const recorder = new MediaRecorder(stream, { mimeType: 'video/webm' });
+      const chunks = [];
+      recorder.ondataavailable = (e) => { if (e.data.size) chunks.push(e.data); };
+      recorder.onstop = () => {
+        const blob = new Blob(chunks, { type: 'video/webm' });
+        const a = document.createElement('a');
+        a.href = URL.createObjectURL(blob);
+        a.download = `netwar-timelapse-${Date.now()}.webm`;
+        a.click();
+        recBtn.textContent = 'Export WebM';
+      };
+      recBtn.textContent = 'Recording...';
+      recorder.start();
+      start(() => recorder.stop());
+    };
+
+    fetch('/api/timelapse')
+      .then(r => r.json())
+      .then(json => {
+        data = json;
+        if (!data.frames.length) {
+          meta.textContent = 'No frames yet (wait ~10s with active ooze)';
+          return;
+        }
+        scrubber.max = data.frames.length - 1;
+        drawFrame(0);
+		const handles = new Set();
+for (const f of data.frames) {
+  for (const s of (f.streamers || [])) handles.add(s.handle);
+}
+for (const h of handles) {
+  const opt = document.createElement('option');
+  opt.value = h;
+  opt.textContent = `${h}'s Full Life`;
+  playerSel.appendChild(opt);
+}
+applyFilter();
+
+      });
+  </script>
+</body>
+</html>

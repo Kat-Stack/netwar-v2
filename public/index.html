@@ -171,11 +171,20 @@
 
   <div id="toast"></div>
 
-  <!-- Login Modal -->
+    <!-- Login Modal -->
   <div id="login-modal" class="overlay">
     <div class="modal">
       <h2>Enter Netwar V2</h2>
-      <input id="handle-input" placeholder="Handle (e.g. Kat, Grey, Mod1)" />
+
+      <a id="discord-login-btn" href="/auth/discord" style="text-decoration:none;">
+        <button type="button" style="width:100%; background:#5865F2; border-color:#5865F2; color:#fff; font-weight:700; padding:10px;">
+          Login with Discord
+        </button>
+      </a>
+
+      <div id="discord-status" class="hint" style="display:none; color:#4ade80; font-weight:600;"></div>
+
+      <input id="handle-input" placeholder="Handle (or Discord username)" />
 
       <div class="label" style="margin-bottom:-6px;">Select Role</div>
       <select id="role-select">
@@ -192,6 +201,7 @@
       <button id="login-submit" class="active">Deploy to US Map</button>
     </div>
   </div>
+
 
   <!-- Vote Modal -->
   <div id="vote-modal" class="overlay hidden">

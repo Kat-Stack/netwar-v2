@@ -1,16 +1,16 @@
 {
-  "nextFactionId": 6,
-  "nextPlayerId": 15,
-  "nextStructId": 35,
-  "nextEventId": 2,
-  "nextClipId": 1,
+  "nextFactionId": 7,
+  "nextPlayerId": 67,
+  "nextStructId": 40,
+  "nextEventId": 3,
+  "nextClipId": 2,
   "factions": {
     "1": {
       "id": 1,
       "name": "Cyberia",
       "color": "#00f0ff",
       "parent_id": null,
-      "war_chest": 700
+      "war_chest": 625
     },
     "2": {
       "id": 2,
@@ -24,7 +24,7 @@
       "name": "Crimson",
       "color": "#ff2a6d",
       "parent_id": null,
-      "war_chest": 500
+      "war_chest": 1600
     },
     "4": {
       "id": 4,
@@ -37,6 +37,13 @@
       "id": 5,
       "name": "Fake Cyberia",
       "color": "hsl(336, 90%, 58%)",
+      "parent_id": 1,
+      "war_chest": 0
+    },
+    "6": {
+      "id": 6,
+      "name": "Fakers",
+      "color": "hsl(61, 90%, 58%)",
       "parent_id": 1,
       "war_chest": 0
     }
@@ -55,48 +62,48 @@
       "handle": "Kat the Vat",
       "role": "streamer",
       "faction_id": 4,
-      "x": 43,
-      "y": 37
+      "x": null,
+      "y": null
     },
     {
       "id": 3,
       "handle": "Mike",
       "role": "streamer",
       "faction_id": 1,
-      "x": 45,
-      "y": 45
+      "x": null,
+      "y": null
     },
     {
       "id": 4,
       "handle": "BotStreamer_4",
       "role": "streamer",
       "faction_id": 2,
-      "x": 67,
-      "y": 63
+      "x": null,
+      "y": null
     },
     {
       "id": 5,
       "handle": "BotStreamer_5",
       "role": "streamer",
       "faction_id": 3,
-      "x": 88,
-      "y": 29
+      "x": null,
+      "y": null
     },
     {
       "id": 6,
       "handle": "BotStreamer_6",
       "role": "streamer",
       "faction_id": 1,
-      "x": 17,
-      "y": 50
+      "x": null,
+      "y": null
     },
     {
       "id": 7,
       "handle": "BotStreamer_7",
       "role": "streamer",
       "faction_id": 2,
-      "x": 113,
-      "y": 29
+      "x": null,
+      "y": null
     },
     {
       "id": 8,
@@ -111,40 +118,40 @@
       "handle": "BotStreamer_9",
       "role": "streamer",
       "faction_id": 2,
-      "x": 100,
-      "y": 42
+      "x": null,
+      "y": null
     },
     {
       "id": 10,
       "handle": "BotStreamer_10",
       "role": "streamer",
       "faction_id": 3,
-      "x": 40,
-      "y": 16
+      "x": null,
+      "y": null
     },
     {
       "id": 11,
       "handle": "Grey",
       "role": "streamer",
       "faction_id": 4,
-      "x": 42,
-      "y": 40
+      "x": null,
+      "y": null
     },
     {
       "id": 12,
       "handle": "ooola",
       "role": "streamer",
       "faction_id": 4,
-      "x": 47,
-      "y": 49
+      "x": null,
+      "y": null
     },
     {
       "id": 13,
       "handle": "bastia",
       "role": "streamer",
       "faction_id": 5,
-      "x": 42,
-      "y": 44
+      "x": null,
+      "y": null
     },
     {
       "id": 14,
@@ -153,283 +160,457 @@
       "faction_id": 1,
       "x": null,
       "y": null
+    },
+    {
+      "id": 15,
+      "handle": "Emily !",
+      "role": "streamer",
+      "faction_id": 6,
+      "x": 50,
+      "y": 53
+    },
+    {
+      "id": 16,
+      "handle": "Aemily",
+      "role": "streamer",
+      "faction_id": 6,
+      "x": 50,
+      "y": 50
+    },
+    {
+      "id": 17,
+      "handle": "BotStreamer_17",
+      "role": "streamer",
+      "faction_id": 2,
+      "x": null,
+      "y": null
+    },
+    {
+      "id": 18,
+      "handle": "BotStreamer_18",
+      "role": "streamer",
+      "faction_id": 3,
+      "x": null,
+      "y": null
+    },
+    {
+      "id": 19,
+      "handle": "BotStreamer_19",
+      "role": "streamer",
+      "faction_id": 3,
+      "x": null,
+      "y": null
+    },
+    {
+      "id": 20,
+      "handle": "BotStreamer_20",
+      "role": "streamer",
+      "faction_id": 4,
+      "x": null,
+      "y": null
+    },
+    {
+      "id": 21,
+      "handle": "BotStreamer_21",
+      "role": "streamer",
+      "faction_id": 5,
+      "x": null,
+      "y": null
+    },
+    {
+      "id": 22,
+      "handle": "BotStreamer_22",
+      "role": "streamer",
+      "faction_id": 2,
+      "x": null,
+      "y": null
+    },
+    {
+      "id": 23,
+      "handle": "BotStreamer_23",
+      "role": "streamer",
+      "faction_id": 3,
+      "x": null,
+      "y": null
+    },
+    {
+      "id": 24,
+      "handle": "BotStreamer_24",
+      "role": "streamer",
+      "faction_id": 3,
+      "x": null,
+      "y": null
+    },
+    {
+      "id": 25,
+      "handle": "BotStreamer_25",
+      "role": "streamer",
+      "faction_id": 2,
+      "x": null,
+      "y": null
+    },
+    {
+      "id": 26,
+      "handle": "BotStreamer_26",
+      "role": "streamer",
+      "faction_id": 3,
+      "x": 43,
+      "y": 37
+    },
+    {
+      "id": 27,
+      "handle": "BotStreamer_27",
+      "role": "streamer",
+      "faction_id": 2,
+      "x": 113,
+      "y": 29
+    },
+    {
+      "id": 28,
+      "handle": "BotStreamer_28",
+      "role": "streamer",
+      "faction_id": 4,
+      "x": 66,
+      "y": 63
+    },
+    {
+      "id": 29,
+      "handle": "BotStreamer_29",
+      "role": "streamer",
+      "faction_id": 1,
+      "x": 40,
+      "y": 18
+    },
+    {
+      "id": 30,
+      "handle": "BotStreamer_30",
+      "role": "streamer",
+      "faction_id": 1,
+      "x": 35,
+      "y": 21
+    },
+    {
+      "id": 31,
+      "handle": "BotStreamer_31",
+      "role": "streamer",
+      "faction_id": 1,
+      "x": 48,
+      "y": 45
+    },
+    {
+      "id": 32,
+      "handle": "BotStreamer_32",
+      "role": "streamer",
+      "faction_id": 1,
+      "x": 41,
+      "y": 29
+    },
+    {
+      "id": 33,
+      "handle": "BotStreamer_33",
+      "role": "streamer",
+      "faction_id": 1,
+      "x": 40,
+      "y": 35
+    },
+    {
+      "id": 34,
+      "handle": "BotStreamer_34",
+      "role": "streamer",
+      "faction_id": 1,
+      "x": 26,
+      "y": 32
+    },
+    {
+      "id": 35,
+      "handle": "BotStreamer_35",
+      "role": "streamer",
+      "faction_id": 2,
+      "x": 68,
+      "y": 63
+    },
+    {
+      "id": 36,
+      "handle": "BotStreamer_36",
+      "role": "streamer",
+      "faction_id": 2,
+      "x": 71,
+      "y": 59
+    },
+    {
+      "id": 37,
+      "handle": "BotStreamer_37",
+      "role": "streamer",
+      "faction_id": 2,
+      "x": 68,
+      "y": 66
+    },
+    {
+      "id": 38,
+      "handle": "BotStreamer_38",
+      "role": "streamer",
+      "faction_id": 4,
+      "x": 73,
+      "y": 63
+    },
+    {
+      "id": 39,
+      "handle": "BotStreamer_39",
+      "role": "streamer",
+      "faction_id": 1,
+      "x": 68,
+      "y": 57
+    },
+    {
+      "id": 40,
+      "handle": "BotStreamer_40",
+      "role": "streamer",
+      "faction_id": 1,
+      "x": 65,
+      "y": 59
+    },
+    {
+      "id": 41,
+      "handle": "BotStreamer_41",
+      "role": "streamer",
+      "faction_id": 1,
+      "x": 66,
+      "y": 65
+    },
+    {
+      "id": 42,
+      "handle": "BotStreamer_42",
+      "role": "streamer",
+      "faction_id": 1,
+      "x": null,
+      "y": null
+    },
+    {
+      "id": 43,
+      "handle": "BotStreamer_43",
+      "role": "streamer",
+      "faction_id": 1,
+      "x": null,
+      "y": null
+    },
+    {
+      "id": 44,
+      "handle": "BotStreamer_44",
+      "role": "streamer",
+      "faction_id": 1,
+      "x": null,
+      "y": null
+    },
+    {
+      "id": 45,
+      "handle": "BotStreamer_45",
+      "role": "streamer",
+      "faction_id": 1,
+      "x": 86,
+      "y": 25
+    },
+    {
+      "id": 46,
+      "handle": "BotStreamer_46",
+      "role": "streamer",
+      "faction_id": 1,
+      "x": 93,
+      "y": 29
+    },
+    {
+      "id": 47,
+      "handle": "BotStreamer_47",
+      "role": "streamer",
+      "faction_id": 5,
+      "x": null,
+      "y": null
+    },
+    {
+      "id": 48,
+      "handle": "BotStreamer_48",
+      "role": "streamer",
+      "faction_id": 5,
+      "x": null,
+      "y": null
+    },
+    {
+      "id": 49,
+      "handle": "BotStreamer_49",
+      "role": "streamer",
+      "faction_id": 5,
+      "x": null,
+      "y": null
+    },
+    {
+      "id": 50,
+      "handle": "BotStreamer_50",
+      "role": "streamer",
+      "faction_id": 5,
+      "x": null,
+      "y": null
+    },
+    {
+      "id": 51,
+      "handle": "BotStreamer_51",
+      "role": "streamer",
+      "faction_id": 5,
+      "x": 77,
+      "y": 25
+    },
+    {
+      "id": 52,
+      "handle": "BotStreamer_52",
+      "role": "streamer",
+      "faction_id": 5,
+      "x": null,
+      "y": null
+    },
+    {
+      "id": 53,
+      "handle": "BotStreamer_53",
+      "role": "streamer",
+      "faction_id": 5,
+      "x": null,
+      "y": null
+    },
+    {
+      "id": 54,
+      "handle": "BotStreamer_54",
+      "role": "streamer",
+      "faction_id": 5,
+      "x": null,
+      "y": null
+    },
+    {
+      "id": 55,
+      "handle": "BotStreamer_55",
+      "role": "streamer",
+      "faction_id": 5,
+      "x": null,
+      "y": null
+    },
+    {
+      "id": 56,
+      "handle": "BotStreamer_56",
+      "role": "streamer",
+      "faction_id": 5,
+      "x": 74,
+      "y": 16
+    },
+    {
+      "id": 57,
+      "handle": "BotStreamer_57",
+      "role": "streamer",
+      "faction_id": 5,
+      "x": 71,
+      "y": 17
+    },
+    {
+      "id": 58,
+      "handle": "BotStreamer_58",
+      "role": "streamer",
+      "faction_id": 5,
+      "x": 72,
+      "y": 19
+    },
+    {
+      "id": 59,
+      "handle": "BotStreamer_59",
+      "role": "streamer",
+      "faction_id": 5,
+      "x": 75,
+      "y": 19
+    },
+    {
+      "id": 60,
+      "handle": "BotStreamer_60",
+      "role": "streamer",
+      "faction_id": 5,
+      "x": 75,
+      "y": 18
+    },
+    {
+      "id": 61,
+      "handle": "BotStreamer_61",
+      "role": "streamer",
+      "faction_id": 5,
+      "x": 75,
+      "y": 20
+    },
+    {
+      "id": 62,
+      "handle": "BotStreamer_62",
+      "role": "streamer",
+      "faction_id": 5,
+      "x": 72,
+      "y": 21
+    },
+    {
+      "id": 63,
+      "handle": "BotStreamer_63",
+      "role": "streamer",
+      "faction_id": 5,
+      "x": 80,
+      "y": 18
+    },
+    {
+      "id": 64,
+      "handle": "BotStreamer_64",
+      "role": "streamer",
+      "faction_id": 5,
+      "x": 69,
+      "y": 20
+    },
+    {
+      "id": 65,
+      "handle": "BotStreamer_65",
+      "role": "streamer",
+      "faction_id": 5,
+      "x": 79,
+      "y": 24
+    },
+    {
+      "id": 66,
+      "handle": "BotStreamer_66",
+      "role": "streamer",
+      "faction_id": 5,
+      "x": 80,
+      "y": 19
     }
   ],
   "structures": [
     {
-      "id": 1,
-      "type": "nullifier",
-      "x": 43,
-      "y": 39,
-      "factionId": 1,
-      "ownerPlayerId": 14
-    },
-    {
-      "id": 2,
-      "type": "nullifier",
-      "x": 46,
-      "y": 43,
-      "factionId": 1,
-      "ownerPlayerId": 14
-    },
-    {
-      "id": 3,
-      "type": "nullifier",
+      "id": 36,
+      "type": "sprayer",
       "x": 42,
-      "y": 44,
-      "factionId": 1,
+      "y": 37,
+      "factionId": 3,
       "ownerPlayerId": 14
     },
     {
-      "id": 4,
-      "type": "nullifier",
-      "x": 39,
-      "y": 46,
-      "factionId": 1,
-      "ownerPlayerId": 14
-    },
-    {
-      "id": 5,
-      "type": "nullifier",
-      "x": 35,
+      "id": 37,
+      "type": "sprayer",
+      "x": 47,
       "y": 35,
-      "factionId": 1,
+      "factionId": 3,
       "ownerPlayerId": 14
     },
     {
-      "id": 6,
+      "id": 38,
       "type": "shield",
       "x": 43,
-      "y": 44,
-      "factionId": 1,
-      "ownerPlayerId": 14
-    },
-    {
-      "id": 7,
-      "type": "shield",
-      "x": 40,
-      "y": 39,
-      "factionId": 1,
-      "ownerPlayerId": 14
-    },
-    {
-      "id": 8,
-      "type": "sprayer",
-      "x": 40,
-      "y": 30,
-      "factionId": 1,
-      "ownerPlayerId": 14
-    },
-    {
-      "id": 9,
-      "type": "sprayer",
-      "x": 37,
-      "y": 26,
-      "factionId": 1,
-      "ownerPlayerId": 14
-    },
-    {
-      "id": 10,
-      "type": "sprayer",
-      "x": 35,
-      "y": 25,
-      "factionId": 1,
-      "ownerPlayerId": 14
-    },
-    {
-      "id": 11,
-      "type": "sprayer",
-      "x": 37,
-      "y": 33,
-      "factionId": 1,
-      "ownerPlayerId": 14
-    },
-    {
-      "id": 12,
-      "type": "sprayer",
-      "x": 39,
-      "y": 32,
-      "factionId": 1,
-      "ownerPlayerId": 14
-    },
-    {
-      "id": 13,
-      "type": "sprayer",
-      "x": 39,
-      "y": 32,
-      "factionId": 1,
-      "ownerPlayerId": 14
-    },
-    {
-      "id": 14,
-      "type": "sprayer",
-      "x": 39,
-      "y": 31,
-      "factionId": 1,
-      "ownerPlayerId": 14
-    },
-    {
-      "id": 15,
-      "type": "sprayer",
-      "x": 39,
-      "y": 29,
-      "factionId": 1,
-      "ownerPlayerId": 14
-    },
-    {
-      "id": 16,
-      "type": "sprayer",
-      "x": 40,
-      "y": 29,
-      "factionId": 1,
-      "ownerPlayerId": 14
-    },
-    {
-      "id": 17,
-      "type": "sprayer",
-      "x": 40,
-      "y": 29,
-      "factionId": 1,
-      "ownerPlayerId": 14
-    },
-    {
-      "id": 18,
-      "type": "sprayer",
-      "x": 40,
-      "y": 29,
-      "factionId": 1,
-      "ownerPlayerId": 14
-    },
-    {
-      "id": 19,
-      "type": "sprayer",
-      "x": 40,
-      "y": 29,
-      "factionId": 1,
-      "ownerPlayerId": 14
-    },
-    {
-      "id": 20,
-      "type": "sprayer",
-      "x": 40,
-      "y": 29,
-      "factionId": 1,
-      "ownerPlayerId": 14
-    },
-    {
-      "id": 21,
-      "type": "sprayer",
-      "x": 41,
-      "y": 29,
-      "factionId": 1,
-      "ownerPlayerId": 14
-    },
-    {
-      "id": 22,
-      "type": "sprayer",
-      "x": 41,
-      "y": 29,
-      "factionId": 1,
-      "ownerPlayerId": 14
-    },
-    {
-      "id": 23,
-      "type": "sprayer",
-      "x": 40,
-      "y": 29,
-      "factionId": 1,
-      "ownerPlayerId": 14
-    },
-    {
-      "id": 24,
-      "type": "sprayer",
-      "x": 40,
-      "y": 29,
-      "factionId": 1,
-      "ownerPlayerId": 14
-    },
-    {
-      "id": 25,
-      "type": "sprayer",
-      "x": 40,
-      "y": 29,
-      "factionId": 1,
-      "ownerPlayerId": 14
-    },
-    {
-      "id": 26,
-      "type": "sprayer",
-      "x": 40,
-      "y": 29,
-      "factionId": 1,
-      "ownerPlayerId": 14
-    },
-    {
-      "id": 27,
-      "type": "sprayer",
-      "x": 41,
-      "y": 29,
-      "factionId": 1,
-      "ownerPlayerId": 14
-    },
-    {
-      "id": 28,
-      "type": "sprayer",
-      "x": 41,
-      "y": 29,
-      "factionId": 1,
-      "ownerPlayerId": 14
-    },
-    {
-      "id": 29,
-      "type": "sprayer",
-      "x": 41,
-      "y": 29,
-      "factionId": 1,
-      "ownerPlayerId": 14
-    },
-    {
-      "id": 30,
-      "type": "sprayer",
-      "x": 38,
-      "y": 27,
-      "factionId": 1,
-      "ownerPlayerId": 14
-    },
-    {
-      "id": 31,
-      "type": "sprayer",
-      "x": 38,
-      "y": 27,
-      "factionId": 1,
-      "ownerPlayerId": 14
-    },
-    {
-      "id": 32,
-      "type": "sprayer",
-      "x": 38,
-      "y": 27,
-      "factionId": 1,
-      "ownerPlayerId": 14
-    },
-    {
-      "id": 33,
-      "type": "nullifier",
-      "x": 38,
-      "y": 30,
-      "factionId": 1,
-      "ownerPlayerId": 14
-    },
-    {
-      "id": 34,
-      "type": "nullifier",
-      "x": 36,
-      "y": 31,
-      "factionId": 1,
+      "y": 37,
+      "factionId": 3,
       "ownerPlayerId": 14
     }
   ],
   "genealogy": [
+    {
+      "id": 2,
+      "type": "SPLIT",
+      "summary": "SPLIT: Cyberia fractured → Fakers (2) (18 stayed)",
+      "timestamp": "2026-12-09T16:42:10.686Z"
+    },
     {
       "id": 1,
       "type": "SPLIT",
@@ -437,5 +618,22 @@
       "timestamp": "2026-12-09T03:28:30.626Z"
     }
   ],
-  "clips": []
+  "clips": [
+    {
+      "id": 1,
+      "title": "Steve Irwin",
+      "author": "Emily !",
+      "factionId": 6,
+      "x": -1.12,
+      "y": 60.76,
+      "z": 27.68,
+      "clusterId": "culture",
+      "cluster": "Music / Rave / Art",
+      "originX": -20,
+      "originZ": 11,
+      "originY": 13.717366218566895,
+      "weight": 1,
+      "timestamp": 1796835121482
+    }
+  ]
 }

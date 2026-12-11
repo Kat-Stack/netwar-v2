@@ -1,3 +1,7 @@
+const fs = require('fs');
+const path = require('path');
+const { PNG } = require('pngjs');
+
 const W = 140;
 const H = 84;
 const SIZE = W * H;
@@ -10,7 +14,6 @@ const nextOoze = new Float32Array(SIZE);
 const nextFaction = new Uint8Array(SIZE);
 const packedOoze = new Uint8Array(SIZE);
 
-// Strategic US City Hubs (Perks activate when submerged in a faction's ooze)
 const CITY_HUBS = [
   { id: 'nyc', name: 'NYC', perk: 'media', desc: '2x Clip Weight', x: 114, y: 29, ownerFactionId: 0 },
   { id: 'la', name: 'LA', perk: 'media', desc: '2x Clip Weight', x: 17, y: 50, ownerFactionId: 0 },
@@ -61,9 +64,9 @@ function generateMap() {
       if (pointInPoly(nx, ny, US_POLY)) {
         land[i] = 1;
         let h = 1.6;
-        h += ridge(nx, ny, 0.24, 0.16, 0.34, 0.62, 13.0, 0.055); // Rockies
-        h += ridge(nx, ny, 0.12, 0.18, 0.15, 0.56, 9.0, 0.03);   // Sierra
-        h += ridge(nx, ny, 0.83, 0.27, 0.68, 0.57, 6.0, 0.035);  // Appalachians
+        h += ridge(nx, ny, 0.24, 0.16, 0.34, 0.62, 13.0, 0.055);
+        h += ridge(nx, ny, 0.12, 0.18, 0.15, 0.56, 9.0, 0.03);
+        h += ridge(nx, ny, 0.83, 0.27, 0.68, 0.57, 6.0, 0.035);
         h += Math.sin(x * 0.25) * Math.cos(y * 0.25) * 0.45;
         terrain[i] = Math.max(1.0, h);
       } else {
@@ -73,7 +76,37 @@ function generateMap() {
     }
   }
 }
-generateMap();
+
+function loadRealDEM() {
+  const demPath = path.join(__dirname, '..', 'assets', 'us_dem.png');
+  if (!fs.existsSync(demPath)) {
+    console.log('No assets/us_dem.png found — using procedural US terrain.');
+    generateMap();
+    return;
+  }
+  const data = fs.readFileSync(demPath);
+  const png = PNG.sync.read(data);
+  for (let y = 0; y < H; y++) {
+    for (let x = 0; x < W; x++) {
+      const i = y * W + x;
+      const px = Math.min(png.width - 1, Math.floor((x / W) * png.width));
+      const py = Math.min(png.height - 1, Math.floor((y / H) * png.height));
+      const idx = (py * png.width + px) * 4;
+      const r = png.data[idx];
+      const a = png.data[idx + 3];
+      if (a < 20 || r < 8) {
+        land[i] = 0;
+        terrain[i] = 0;
+      } else {
+        land[i] = 1;
+        terrain[i] = 1.0 + ((r - 8) / 247) * 15.0;
+      }
+    }
+  }
+  console.log(`Loaded real US DEM from assets/us_dem.png (${png.width}x${png.height})`);
+}
+
+loadRealDEM();
 
 function hasPerk(factionId, perkType) {
   return CITY_HUBS.some(h => h.ownerFactionId === factionId && h.perk === perkType);
@@ -124,11 +157,42 @@ function stepSimulation(state, multipliers) {
     }
   }
 
-  // 3. Mod-Built Creeper World Structures
+  // 3. Structures (including Capturable Mesh Nodes)
   for (const s of state.structures) {
     const rangeBonus = hasPerk(s.factionId, 'highground') ? 2 : 0;
 
-    if (s.type === 'nullifier') {
+    if (s.type === 'mesh_node') {
+      // Sample 5x5 neighborhood — flips to whichever faction has the most ooze around it
+      const totals = {};
+      for (let dy = -2; dy <= 2; dy++) {
+        for (let dx = -2; dx <= 2; dx++) {
+          const nx = s.x + dx, ny = s.y + dy;
+          if (nx < 0 || nx >= W || ny < 0 || ny >= H) continue;
+          const nIdx = ny * W + nx;
+          if (faction[nIdx] > 0 && ooze[nIdx] > 0.1) {
+            totals[faction[nIdx]] = (totals[faction[nIdx]] || 0) + ooze[nIdx];
+          }
+        }
+      }
+      let dominantFac = s.factionId;
+      let maxAmt = 0;
+      for (const [fId, amt] of Object.entries(totals)) {
+        if (amt > maxAmt) {
+          maxAmt = amt;
+          dominantFac = Number(fId);
+        }
+      }
+      s.factionId = dominantFac;
+
+      // Emit boost ooze for the controlling faction
+      const idx = s.y * W + s.x;
+      if (land[idx] && dominantFac > 0) {
+        if (faction[idx] === dominantFac || ooze[idx] <= 0.01) {
+          faction[idx] = dominantFac;
+          ooze[idx] = Math.min(25, ooze[idx] + 2.4);
+        }
+      }
+    } else if (s.type === 'nullifier') {
       const R = 7 + rangeBonus;
       for (let dy = -R; dy <= R; dy++) {
         for (let dx = -R; dx <= R; dx++) {
@@ -227,6 +291,19 @@ function getPackedOoze() {
   return packedOoze;
 }
 
+// Packs only non-zero cells as pairs of uint16: [cellIndex, (factionId << 8) | oozeByte]
+function getSparseCells() {
+  const out = [];
+  for (let i = 0; i < SIZE; i++) {
+    if (ooze[i] > 0.08 && faction[i] > 0) {
+      const oozeByte = Math.min(255, Math.round((ooze[i] / 25) * 255));
+      out.push(i, (faction[i] << 8) | oozeByte);
+    }
+  }
+  return new Uint16Array(out);
+}
+
+
 function applySurge(x, y, factionId, radius = 4, amount = 10) {
   for (let dy = -radius; dy <= radius; dy++) {
     for (let dx = -radius; dx <= radius; dx++) {
@@ -242,15 +319,16 @@ function applySurge(x, y, factionId, radius = 4, amount = 10) {
   }
 }
 
-function applySabotage(x, y, radius = 6) {
+function applyBlast(x, y, radius = 6, power = 500) {
+  const oozeDmg = Math.min(25, power / 20); // Scales 50..50000 onto the 0..25 ooze grid
   for (let dy = -radius; dy <= radius; dy++) {
     for (let dx = -radius; dx <= radius; dx++) {
       if (dx * dx + dy * dy > radius * radius) continue;
       const nx = x + dx, ny = y + dy;
       if (nx < 1 || nx >= W - 1 || ny < 1 || ny >= H - 1) continue;
       const idx = ny * W + nx;
-      ooze[idx] = 0;
-      faction[idx] = 0;
+      ooze[idx] = Math.max(0, ooze[idx] - oozeDmg);
+      if (ooze[idx] === 0) faction[idx] = 0;
     }
   }
 }
@@ -269,6 +347,7 @@ function clearMap() {
 
 module.exports = {
   W, H, land, terrain, faction, CITY_HUBS,
-  hasPerk, stepSimulation, getPackedOoze,
-  applySurge, applySabotage, convertFactionOoze, clearMap
+  hasPerk, stepSimulation, getPackedOoze, getSparseCells,
+  applySurge, applyBlast, convertFactionOoze, clearMap
 };
+

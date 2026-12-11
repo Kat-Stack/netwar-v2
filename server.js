@@ -1,30 +1,100 @@
+require('dotenv').config();
 const express = require('express');
 const http = require('http');
 const path = require('path');
+const session = require('express-session');
 const { Server } = require('socket.io');
+const timelapse = require('./src/timelapse');
 
-const { state, saveState, randomBrightColor, logEvent } = require('./src/state');
+
+const {
+  state, initDB, randomBrightColor,
+  createFaction, updateWarChest, createPlayer, updatePlayerPos,
+  addStructure, removeStructuresNear, addClip, upvoteClip, logEvent, clearMapDB
+} = require('./src/state');
 const { NOOSPHERE_CLUSTERS, vectorizeText3D, getNoosphereStats } = require('./src/noosphere');
+const { ITEMS, getItemById } = require('./src/items');
 const sim = require('./src/fluidSim');
 const diplomacy = require('./src/diplomacy');
 
 const app = express();
+app.set('trust proxy', 1);
 const server = http.createServer(app);
 const io = new Server(server);
 
+const sessionMiddleware = session({
+  secret: process.env.SESSION_SECRET || 'netwar_dev_secret',
+  resave: false,
+  saveUninitialized: false,
+  cookie: { maxAge: 7 * 24 * 60 * 60 * 1000 }
+});
+
+app.use(sessionMiddleware);
+io.engine.use(sessionMiddleware);
 app.use(express.static('public'));
 
-app.get('/overlay/:handle', (req, res) => {
-  res.sendFile(path.join(__dirname, 'public', 'overlay.html'));
+// --- Discord OAuth2 ---
+app.get('/auth/discord', (req, res) => {
+  const params = new URLSearchParams({
+    client_id: process.env.DISCORD_CLIENT_ID,
+    redirect_uri: process.env.DISCORD_REDIRECT_URI,
+    response_type: 'code',
+    scope: 'identify'
+  });
+  res.redirect(`https://discord.com/api/oauth2/authorize?${params.toString()}`);
 });
 
-app.get('/shop', (req, res) => {
-  res.sendFile(path.join(__dirname, 'public', 'shop.html'));
+app.get('/auth/discord/callback', async (req, res) => {
+  const code = req.query.code;
+  if (!code) return res.redirect('/');
+  try {
+    const tokenRes = await fetch('https://discord.com/api/oauth2/token', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({
+        client_id: process.env.DISCORD_CLIENT_ID,
+        client_secret: process.env.DISCORD_CLIENT_SECRET,
+        grant_type: 'authorization_code',
+        code,
+        redirect_uri: process.env.DISCORD_REDIRECT_URI
+      })
+    });
+    const tokenData = await tokenRes.json();
+    if (!tokenData.access_token) return res.redirect('/');
+
+    const userRes = await fetch('https://discord.com/api/users/@me', {
+      headers: { Authorization: `Bearer ${tokenData.access_token}` }
+    });
+    const user = await userRes.json();
+    req.session.discordUser = { id: user.id, username: user.global_name || user.username };
+    req.session.save(() => res.redirect('/'));
+  } catch (err) {
+    console.error('Discord OAuth error:', err);
+    res.redirect('/');
+  }
 });
+
+app.get('/auth/logout', (req, res) => req.session.destroy(() => res.redirect('/')));
+
+app.get('/overlay/:handle', (req, res) => res.sendFile(path.join(__dirname, 'public', 'overlay.html')));
+app.get('/shop', (req, res) => res.sendFile(path.join(__dirname, 'public', 'shop.html')));
+app.get('/clips', (req, res) => res.sendFile(path.join(__dirname, 'public', 'clips.html')));
+app.get('/timelapse', (req, res) => res.sendFile(path.join(__dirname, 'public', 'timelapse.html')));
+app.get('/api/timelapse', (req, res) => {
+  res.json({
+    W: sim.W,
+    H: sim.H,
+    land: Array.from(sim.land),
+    terrain: Array.from(sim.terrain),
+    frames: timelapse.readSnapshots()
+  });
+});
+
 
 const TOWER_COSTS = { nullifier: 50, shield: 75, sprayer: 100 };
-const onlinePlayers = new Map(); // socket.id -> player.id
+const onlinePlayers = new Map();
 let paused = false;
+let prizePool = 0;
 
 function broadcastWorldMeta() {
   io.emit('metaUpdate', {
@@ -32,27 +102,42 @@ function broadcastWorldMeta() {
     players: state.players,
     genealogy: state.genealogy,
     clips: state.clips,
+    items: ITEMS,
+    prizePool,
     noosphere: getNoosphereStats(state),
     proposal: diplomacy.getPublicProposal()
   });
 }
 
-// 5Hz Simulation Loop
+let tickCount = 0;
+
 setInterval(() => {
   if (!paused) {
     const { multipliers } = getNoosphereStats(state);
     sim.stepSimulation(state, multipliers);
+    tickCount++;
   }
+
+  const sparse = sim.getSparseCells();
+  const sparseBuf = Buffer.from(sparse.buffer, sparse.byteOffset, sparse.byteLength);
+
+  // Log a timelapse frame every 25 ticks (~10 seconds)
+  if (!paused && tickCount % 25 === 0) {
+    timelapse.recordSnapshot(state, sparse);
+  }
+
   io.emit('tick', {
-    ooze: sim.getPackedOoze(),
-    faction: sim.faction,
+    sparse: sparseBuf,
     structures: state.structures,
     hubs: sim.CITY_HUBS,
     streamers: state.players.filter(p => p.role === 'streamer' && p.x != null)
   });
-}, 200);
+}, 400);
+
 
 io.on('connection', (socket) => {
+  const discordUser = socket.request.session?.discordUser || null;
+
   socket.emit('init', {
     W: sim.W,
     H: sim.H,
@@ -65,175 +150,191 @@ io.on('connection', (socket) => {
     structures: state.structures,
     clips: state.clips,
     clusters: NOOSPHERE_CLUSTERS,
+    items: ITEMS,
+    prizePool,
     noosphere: getNoosphereStats(state),
     towerCosts: TOWER_COSTS,
+    discordUser,
     paused,
     proposal: diplomacy.getPublicProposal()
   });
 
-  socket.on('login', ({ handle, role, factionId, newFactionName }) => {
-    const clean = (handle || '').trim().slice(0, 24);
-    if (!clean) return;
-
-    let player = state.players.find(p => p.handle.toLowerCase() === clean.toLowerCase());
-    if (!player) {
-      let targetFacId = Number(factionId) || 1;
-      if (newFactionName && newFactionName.trim()) {
-        targetFacId = state.nextFactionId++;
-        state.factions[targetFacId] = {
-          id: targetFacId,
-          name: newFactionName.trim().slice(0, 24),
-          color: randomBrightColor(),
-          parent_id: null,
-          war_chest: 250
-        };
-        logEvent('FOUND', `FOUNDED: ${clean} created ${newFactionName.trim()}`);
-      }
-      player = {
-        id: state.nextPlayerId++,
-        handle: clean,
-        role: role === 'mod' ? 'mod' : 'streamer',
-        faction_id: targetFacId,
-        x: null,
-        y: null
-      };
-      state.players.push(player);
-      saveState();
+  if (discordUser) {
+    const existing = state.players.find(p => p.discord_id === discordUser.id);
+    if (existing) {
+      onlinePlayers.set(socket.id, existing.id);
+      socket.emit('loggedIn', existing);
     }
+  }
 
-    onlinePlayers.set(socket.id, player.id);
-    socket.emit('loggedIn', player);
-    broadcastWorldMeta();
+  socket.on('login', async ({ handle, role, factionId, newFactionName }) => {
+    try {
+      const sessionDiscord = socket.request.session?.discordUser || null;
+      const clean = (handle || sessionDiscord?.username || '').trim().slice(0, 24);
+      if (!clean) return;
+
+      let player = sessionDiscord
+        ? state.players.find(p => p.discord_id === sessionDiscord.id)
+        : state.players.find(p => p.handle.toLowerCase() === clean.toLowerCase());
+
+      if (!player) {
+        let targetFacId = Number(factionId) || Number(Object.keys(state.factions)[0]) || 1;
+        if (newFactionName && newFactionName.trim()) {
+          const newFac = await createFaction(newFactionName.trim().slice(0, 24), randomBrightColor(), null, 250);
+          targetFacId = newFac.id;
+          await logEvent('FOUND', `FOUNDED: ${clean} created ${newFac.name}`);
+        }
+        player = await createPlayer({
+          handle: clean,
+          role: role === 'mod' ? 'mod' : 'streamer',
+          factionId: targetFacId,
+          discordId: sessionDiscord ? sessionDiscord.id : null
+        });
+      }
+
+      onlinePlayers.set(socket.id, player.id);
+      socket.emit('loggedIn', player);
+      broadcastWorldMeta();
+    } catch (err) {
+      console.error('Login error:', err);
+      socket.emit('toast', 'Handle already taken or login failed.');
+    }
   });
 
-  socket.on('mapAction', ({ tool, x, y, adminMode, adminFactionId }) => {
-    const player = state.players.find(p => p.id === onlinePlayers.get(socket.id));
-    if (!player) return;
-    if (x < 1 || x >= sim.W - 1 || y < 1 || y >= sim.H - 1) return;
-    if (!sim.land[y * sim.W + x]) return;
+  socket.on('mapAction', async ({ tool, x, y, adminMode, adminFactionId }) => {
+    try {
+      const player = state.players.find(p => p.id === onlinePlayers.get(socket.id));
+      if (!player) return;
+      if (x < 1 || x >= sim.W - 1 || y < 1 || y >= sim.H - 1) return;
+      if (!sim.land[y * sim.W + x]) return;
 
-    const targetFactionId = adminMode ? Number(adminFactionId) : player.faction_id;
-    const fac = state.factions[targetFactionId];
-    if (!fac) return;
+      const targetFactionId = adminMode ? Number(adminFactionId) : player.faction_id;
+      const fac = state.factions[targetFactionId];
+      if (!fac) return;
 
-    if (tool === 'moveStreamer') {
-      if (player.role !== 'streamer' && !adminMode) return;
-      player.x = x;
-      player.y = y;
-      saveState();
-      broadcastWorldMeta();
-    } else if (tool === 'spawnBotStreamer' && adminMode) {
-      state.players.push({
-        id: state.nextPlayerId++,
-        handle: `BotStreamer_${state.players.length + 1}`,
-        role: 'streamer',
-        faction_id: targetFactionId,
-        x, y
-      });
-      saveState();
-      broadcastWorldMeta();
-    } else if (TOWER_COSTS[tool]) {
-      if (player.role !== 'mod' && !adminMode) return;
-
-      // Apply War Chest cost (30% discount if holding Austin Tech Hub; free in Admin Mode)
-      if (!adminMode) {
-        const discount = sim.hasPerk(targetFactionId, 'tech') ? 0.7 : 1.0;
-        const cost = Math.round(TOWER_COSTS[tool] * discount);
-        if (fac.war_chest < cost) {
-          socket.emit('toast', `Need $${cost} in War Chest to build ${tool} (have $${fac.war_chest})`);
-          return;
+      if (tool === 'moveStreamer') {
+        if (player.role !== 'streamer' && !adminMode) return;
+        await updatePlayerPos(player.id, x, y);
+        broadcastWorldMeta();
+      } else if (tool === 'spawnBotStreamer' && adminMode) {
+        await createPlayer({
+          handle: `BotStreamer_${Date.now().toString().slice(-4)}`,
+          role: 'streamer',
+          factionId: targetFactionId,
+          x, y
+        });
+        broadcastWorldMeta();
+      } else if (TOWER_COSTS[tool]) {
+        if (player.role !== 'mod' && !adminMode) return;
+        if (!adminMode) {
+          const discount = sim.hasPerk(targetFactionId, 'tech') ? 0.7 : 1.0;
+          const cost = Math.round(TOWER_COSTS[tool] * discount);
+          if (fac.war_chest < cost) {
+            socket.emit('toast', `Need $${cost} in War Chest to build ${tool} (have $${fac.war_chest})`);
+            return;
+          }
+          await updateWarChest(targetFactionId, fac.war_chest - cost);
         }
-        fac.war_chest -= cost;
-      }
-
-      state.structures.push({
-        id: state.nextStructId++,
-        type: tool,
-        x, y,
-        factionId: targetFactionId,
-        ownerPlayerId: player.id
-      });
-      saveState();
-      broadcastWorldMeta();
-    } else if (tool === 'surge') {
-      sim.applySurge(x, y, targetFactionId, 4, 10);
-    } else if (tool === 'erase') {
-      state.structures = state.structures.filter(s => Math.hypot(s.x - x, s.y - y) > 4);
-      if (adminMode) {
-        for (const p of state.players) {
-          if (p.x != null && Math.hypot(p.x - x, p.y - y) <= 3 && p.id !== player.id) {
-            p.x = null; p.y = null;
+        await addStructure({ type: tool, x, y, factionId: targetFactionId, ownerPlayerId: player.id });
+        broadcastWorldMeta();
+      } else if (tool === 'surge') {
+        sim.applySurge(x, y, targetFactionId, 4, 10);
+      } else if (tool === 'erase') {
+        await removeStructuresNear(x, y, 4);
+        if (adminMode) {
+          for (const p of state.players) {
+            if (p.x != null && Math.hypot(p.x - x, p.y - y) <= 3 && p.id !== player.id) {
+              await updatePlayerPos(p.id, null, null);
+            }
           }
         }
+        broadcastWorldMeta();
       }
-      saveState();
-      broadcastWorldMeta();
+    } catch (err) {
+      console.error('mapAction error:', err);
     }
   });
 
-  socket.on('submitClip', ({ title, adminMode, adminFactionId }) => {
-    const player = state.players.find(p => p.id === onlinePlayers.get(socket.id));
-    if (!player) return;
-    const cleanTitle = (title || '').trim().slice(0, 120);
-    if (!cleanTitle) return;
+  socket.on('submitClip', async ({ title, url, factionId, authorName, adminMode, adminFactionId }) => {
+    try {
+      const player = state.players.find(p => p.id === onlinePlayers.get(socket.id));
+      const cleanTitle = (title || '').trim().slice(0, 120);
+      if (!cleanTitle) return;
 
-    const targetFactionId = adminMode ? Number(adminFactionId) : player.faction_id;
-    const vec = vectorizeText3D(cleanTitle);
-    const mediaBonus = sim.hasPerk(targetFactionId, 'media') ? 2 : 1;
+      const targetFactionId = adminMode
+        ? Number(adminFactionId)
+        : (Number(factionId) || player?.faction_id || Number(Object.keys(state.factions)[0]));
+      if (!state.factions[targetFactionId]) return;
 
-    const originStreamer =
-      state.players.find(p => p.id === player.id && p.role === 'streamer' && p.x != null && !adminMode) ||
-      state.players.find(p => p.faction_id === targetFactionId && p.role === 'streamer' && p.x != null);
+      const vec = vectorizeText3D(cleanTitle);
+      const mediaBonus = sim.hasPerk(targetFactionId, 'media') ? 2 : 1;
 
-    const clip = {
-      id: state.nextClipId++,
-      title: cleanTitle,
-      author: adminMode ? `[ADMIN → ${state.factions[targetFactionId]?.name}]` : player.handle,
-      factionId: targetFactionId,
-      x: vec.x,
-      y: vec.y,
-      z: vec.z,
-      clusterId: vec.clusterId,
-      cluster: vec.cluster,
-      originX: originStreamer ? originStreamer.x - sim.W / 2 : 0,
-      originZ: originStreamer ? originStreamer.y - sim.H / 2 : 0,
-      originY: originStreamer ? sim.terrain[originStreamer.y * sim.W + originStreamer.x] : 2,
-      weight: mediaBonus,
-      timestamp: Date.now()
-    };
+      const originStreamer =
+        (player && player.role === 'streamer' && player.x != null && !adminMode ? player : null) ||
+        state.players.find(p => p.faction_id === targetFactionId && p.role === 'streamer' && p.x != null);
 
-    state.clips.unshift(clip);
-    state.clips = state.clips.slice(0, 90);
-    saveState();
+      const author = adminMode
+        ? `[ADMIN → ${state.factions[targetFactionId].name}]`
+        : (player?.handle || (authorName || 'AnonClipper').trim().slice(0, 24));
 
-    io.emit('clipBeam', clip);
-    broadcastWorldMeta();
+      const clip = await addClip({
+        title: cleanTitle,
+        url: (url || '').trim().slice(0, 300) || null,
+        author,
+        factionId: targetFactionId,
+        x: vec.x, y: vec.y, z: vec.z,
+        clusterId: vec.clusterId, cluster: vec.cluster,
+        originX: originStreamer ? originStreamer.x - sim.W / 2 : 0,
+        originZ: originStreamer ? originStreamer.y - sim.H / 2 : 0,
+        originY: originStreamer ? sim.terrain[originStreamer.y * sim.W + originStreamer.x] : 2,
+        weight: mediaBonus
+      });
+
+      io.emit('clipBeam', clip);
+      broadcastWorldMeta();
+    } catch (err) {
+      console.error('submitClip error:', err);
+    }
   });
 
-  socket.on('donateWarChest', ({ adminMode, adminFactionId } = {}) => {
-    const player = state.players.find(p => p.id === onlinePlayers.get(socket.id));
-    if (!player) return;
-    const facId = adminMode ? Number(adminFactionId) : player.faction_id;
-    if (!state.factions[facId]) return;
-    state.factions[facId].war_chest += 100;
-    saveState();
-    broadcastWorldMeta();
+  socket.on('upvoteClip', async ({ clipId }) => {
+    try {
+      const updated = await upvoteClip(clipId);
+      if (updated) broadcastWorldMeta();
+    } catch (err) {
+      console.error('upvoteClip error:', err);
+    }
   });
 
-  socket.on('proposeSplit', ({ splinterNames, adminMode, adminFactionId }) => {
+  socket.on('donateWarChest', async ({ adminMode, adminFactionId } = {}) => {
+    try {
+      const player = state.players.find(p => p.id === onlinePlayers.get(socket.id));
+      if (!player) return;
+      const facId = adminMode ? Number(adminFactionId) : player.faction_id;
+      if (!state.factions[facId]) return;
+      await updateWarChest(facId, state.factions[facId].war_chest + 100);
+      broadcastWorldMeta();
+    } catch (err) {
+      console.error('donateWarChest error:', err);
+    }
+  });
+
+  socket.on('proposeSplit', async ({ splinterNames, adminMode, adminFactionId }) => {
     const player = state.players.find(p => p.id === onlinePlayers.get(socket.id));
     if (!player) return;
     const sourceFacId = adminMode ? Number(adminFactionId) : player.faction_id;
     const options = (splinterNames || []).map(s => s.trim().slice(0, 24)).filter(Boolean);
-    diplomacy.startSplit(player, sourceFacId, options, onlinePlayers, broadcastWorldMeta);
+    const res = await diplomacy.startSplit(player, sourceFacId, options, adminMode, onlinePlayers, broadcastWorldMeta);
+    if (!res.ok) socket.emit('toast', res.reason);
   });
 
-  socket.on('proposeMerge', ({ targetFactionId, mergedName, adminMode, adminFactionId }) => {
+  socket.on('proposeMerge', async ({ targetFactionId, mergedName, adminMode, adminFactionId }) => {
     const player = state.players.find(p => p.id === onlinePlayers.get(socket.id));
     if (!player) return;
     const sourceFacId = adminMode ? Number(adminFactionId) : player.faction_id;
     const name = (mergedName || '').trim().slice(0, 24);
-    diplomacy.startMerge(player, sourceFacId, Number(targetFactionId), name, onlinePlayers, broadcastWorldMeta);
+    const res = await diplomacy.startMerge(player, sourceFacId, Number(targetFactionId), name, adminMode, onlinePlayers, broadcastWorldMeta);
+    if (!res.ok) socket.emit('toast', res.reason);
   });
 
   socket.on('castVote', ({ choice }) => {
@@ -242,71 +343,86 @@ io.on('connection', (socket) => {
   });
 
   socket.on('forceResolveProposal', () => diplomacy.resolveProposal(broadcastWorldMeta));
+  socket.on('togglePause', () => { paused = !paused; io.emit('pauseState', paused); });
 
-  socket.on('togglePause', () => {
-    paused = !paused;
-    io.emit('pauseState', paused);
-  });
-
-  socket.on('resetMap', () => {
-    sim.clearMap();
-    state.structures = [];
-    state.clips = [];
-    for (const p of state.players) { p.x = null; p.y = null; }
-    saveState();
-    broadcastWorldMeta();
-  });
-
-  socket.on('viewerPurchase', ({ item, targetHandle, buyerName }) => {
-    const buyer = (buyerName || 'AnonViewer').trim().slice(0, 24);
-    const target = state.players.find(p => p.handle.toLowerCase() === (targetHandle || '').toLowerCase());
-    if (!target || !state.factions[target.faction_id]) return;
-
-    const fac = state.factions[target.faction_id];
-    let message = '';
-
-    if (item === 'fund') {
-      fac.war_chest += 100;
-      message = `${buyer} dropped +$100 into ${fac.name}'s War Chest!`;
-      saveState();
+  socket.on('resetMap', async () => {
+    try {
+      sim.clearMap();
+      await clearMapDB();
       broadcastWorldMeta();
-    } else if (item === 'surge' && target.x != null) {
-      sim.applySurge(target.x, target.y, target.faction_id, 5, 12);
-      message = `${buyer} triggered an OOZE SURGE on ${target.handle}!`;
-    } else if (item === 'shield' && target.x != null) {
-      state.structures.push({
-        id: state.nextStructId++,
-        type: 'shield',
-        x: target.x,
-        y: target.y,
-        factionId: target.faction_id,
-        ownerPlayerId: target.id
-      });
-      message = `${buyer} deployed an EMERGENCY SHIELD on ${target.handle}!`;
-      saveState();
-    } else if (item === 'sabotage' && target.x != null) {
-      sim.applySabotage(target.x, target.y, 6);
-      message = `${buyer} SABOTAGED ${target.handle} — local ooze vaporized!`;
-    } else {
-      return;
+    } catch (err) {
+      console.error('resetMap error:', err);
     }
+  });
 
-    io.emit('overlayAlert', {
-      targetHandle: target.handle,
-      factionId: target.faction_id,
-      buyerName: buyer,
-      item,
-      message,
-      color: item === 'sabotage' ? '#ff2a6d' : fac.color
+  // --- Modular Viewer Shop Handler ---
+  socket.on('viewerPurchase', async ({ itemId, targetHandle, buyerName }) => {
+    try {
+      const item = getItemById(itemId);
+      const buyer = (buyerName || 'AnonViewer').trim().slice(0, 24);
+      const target = state.players.find(p => p.handle.toLowerCase() === (targetHandle || '').toLowerCase());
+      if (!item || !target || !state.factions[target.faction_id]) return;
+
+      const fac = state.factions[target.faction_id];
+      const eff = item.effect;
+
+      // Offensive strikes fund the Macro Prize Pool (don't pay the rival you're nuking)
+      const isOffensive = item.category === 'offensive';
+      const chestCut = isOffensive ? 0 : Math.round(item.price * (item.warChestSplit || 0));
+      const poolCut = isOffensive ? item.price : Math.round(item.price * (item.prizePoolSplit || 0));
+      prizePool += poolCut;
+
+      if (eff.type === 'fund') {
+        await updateWarChest(fac.id, fac.war_chest + eff.amount);
+      } else if (chestCut > 0) {
+        await updateWarChest(fac.id, fac.war_chest + chestCut);
+      }
+
+      if (eff.type === 'surge' && target.x != null) {
+        sim.applySurge(target.x, target.y, target.faction_id, eff.radius, eff.amount);
+      } else if (eff.type === 'structure' && target.x != null) {
+        await addStructure({
+          type: eff.structureType,
+          x: target.x,
+          y: target.y,
+          factionId: target.faction_id,
+          ownerPlayerId: target.id
+        });
+      } else if (eff.type === 'blast' && target.x != null) {
+        sim.applyBlast(target.x, target.y, eff.radius, eff.power);
+        if (eff.destroysStructures) {
+          await removeStructuresNear(target.x, target.y, eff.radius);
+        }
+      }
+
+      const message = `${buyer} deployed ${item.name} on ${target.handle}! (+$${poolCut} Prize Pool)`;
+      io.emit('overlayAlert', {
+        targetHandle: target.handle,
+        factionId: target.faction_id,
+        buyerName: buyer,
+        item: item.id,
+        message,
+        color: item.category === 'offensive' ? '#ff2a6d' : fac.color
+      });
+      io.emit('toast', message);
+      broadcastWorldMeta();
+    } catch (err) {
+      console.error('viewerPurchase error:', err);
+    }
+  });
+
+  socket.on('disconnect', () => onlinePlayers.delete(socket.id));
+});
+
+const PORT = process.env.PORT || 3000;
+
+initDB()
+  .then(() => {
+    server.listen(PORT, () => {
+      console.log(`Netwar V2 (Modular Shop + Neon DB) running at http://localhost:${PORT}`);
     });
+  })
+  .catch((err) => {
+    console.error('Failed to connect to Neon DB:', err);
+    process.exit(1);
   });
-
-  socket.on('disconnect', () => {
-    onlinePlayers.delete(socket.id);
-  });
-});
-
-const PORT = 3000;
-server.listen(PORT, () => {
-  console.log(`Netwar V2 running at http://localhost:${PORT}`);
-});
