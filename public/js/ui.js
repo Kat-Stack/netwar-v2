@@ -25,7 +25,6 @@ function getActiveFactions() {
   const withMembers = Object.values(worldFactions).filter((f) =>
     worldPlayers.some((p) => p.faction_id === f.id)
   );
-  // Before anyone joins a fresh DB, show all factions so the panel isn't blank
   return withMembers.length ? withMembers : Object.values(worldFactions);
 }
 
@@ -61,11 +60,11 @@ function updateToolAccess() {
     const tool = btn.dataset.tool;
     if (adminMode) {
       btn.disabled = false;
-    } else if (tool === 'spawnBotStreamer') {
+    } else if (tool === 'spawnBotStreamer' || tool === 'surge') {
       btn.disabled = true;
     } else if (tool === 'moveStreamer') {
       btn.disabled = !me || me.role !== 'streamer';
-    } else if (tool === 'nullifier' || tool === 'shield' || tool === 'sprayer') {
+    } else if (tool === 'nullifier' || tool === 'shield' || tool === 'sprayer' || tool === 'erase') {
       btn.disabled = !me || me.role !== 'mod';
     } else {
       btn.disabled = !me;
@@ -84,15 +83,15 @@ function selectTool(tool) {
 function renderLoginFactions() {
   const sel = $('faction-select');
   if (!sel) return;
-  const prev = sel.value;
-  // Keep ALL factions (including 0-member ones) joinable on game start
-  sel.innerHTML = Object.values(worldFactions)
+  const prev = sel.value || 'auto';
+  const opts = Object.values(worldFactions)
     .map((f) => {
       const count = worldPlayers.filter((p) => p.faction_id === f.id).length;
       return `<option value="${f.id}">${f.name} (${count} members)</option>`;
     })
     .join('');
-  if (prev && worldFactions[prev]) sel.value = prev;
+  sel.innerHTML = `<option value="auto">Auto-Assign (Balanced)</option>` + opts;
+  sel.value = prev;
 }
 
 function renderFactionList() {
@@ -308,6 +307,11 @@ socket.on('init', (payload) => {
     hubs: payload.hubs
   });
 
+  const adminOnlyIds = ['admin-toggle', 'admin-panel', 'pause-btn', 'reset-btn', 'donate-btn'];
+  if (!payload.isAdmin) {
+    adminOnlyIds.forEach((id) => { if ($(id)) $(id).style.display = 'none'; });
+  }
+
   if (payload.discordUser) {
     if ($('discord-login-btn')) $('discord-login-btn').style.display = 'none';
     if ($('discord-status')) {
@@ -377,11 +381,27 @@ socket.on('loggedIn', (player) => {
   showToast(`Deployed as ${player.handle} (${player.role})`);
 });
 
+socket.on('roundWon', ({ winner, pct, resetInSec }) => {
+  const modal = $('victory-modal');
+  if (!modal) return;
+  $('victory-title').textContent = `${winner.name} CONQUERED THE US!`;
+  $('victory-title').style.color = winner.color;
+  $('victory-sub').textContent = `Controlled ${pct}% of the map.`;
+  $('victory-timer').textContent = `Next round starts automatically in ${resetInSec}s...`;
+  modal.classList.remove('hidden');
+});
+
+socket.on('roundReset', () => {
+  if ($('victory-modal')) $('victory-modal').classList.add('hidden');
+  showToast('New round started!');
+});
+
 // --- UI Event Bindings ---
 $('login-submit').onclick = () => {
   const handle = $('handle-input').value.trim();
   const role = $('role-select').value;
-  const factionId = Number($('faction-select').value);
+  const rawFac = $('faction-select').value;
+  const factionId = rawFac === 'auto' ? 'auto' : Number(rawFac);
   const newFactionName = $('new-faction-input').value.trim();
   if (!handle) return showToast('Enter a handle first.');
   socket.emit('login', { handle, role, factionId, newFactionName });
@@ -473,3 +493,24 @@ $('merge-btn').onclick = () => {
     adminFactionId: sourceId
   });
 };
+
+// Mobile HUD toggles
+if ($('mob-left-btn')) {
+  $('mob-left-btn').onclick = () => {
+    $('hud-left').classList.toggle('mobile-open');
+    $('hud-right').classList.remove('mobile-open');
+  };
+}
+if ($('mob-right-btn')) {
+  $('mob-right-btn').onclick = () => {
+    $('hud-right').classList.toggle('mobile-open');
+    $('hud-left').classList.remove('mobile-open');
+  };
+}
+
+// Show Discord OAuth errors if redirected back with ?auth_err=
+const authErr = new URLSearchParams(window.location.search).get('auth_err');
+if (authErr) {
+  showToast(`Discord login failed: ${authErr}`);
+  history.replaceState({}, '', '/');
+}

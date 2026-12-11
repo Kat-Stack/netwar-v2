@@ -86,7 +86,7 @@ export class NetwarScene {
   }
 
   buildWorld({ W, H, terrain, land, clusters, hubs }) {
-	if (this.terrainMesh) return;
+    if (this.terrainMesh) return;
     this.W = W;
     this.H = H;
     this.terrainData = terrain;
@@ -97,8 +97,6 @@ export class NetwarScene {
     const tGeo = new THREE.PlaneGeometry(W, H, W - 1, H - 1);
     const tPos = tGeo.attributes.position;
     const tCol = new Float32Array(W * H * 3);
-
-
 
     this.totalLandCells = 0;
     for (let i = 0; i < W * H; i++) {
@@ -223,24 +221,62 @@ export class NetwarScene {
 
   renderStreamers(streamers, factions) {
     while (this.streamerGroup.children.length > 0) this.streamerGroup.remove(this.streamerGroup.children[0]);
+    const now = Date.now();
+
     for (const p of streamers) {
-      const h = this.terrainData[p.y * this.W + p.x] || 0;
+      const gx = Math.max(0, Math.min(this.W - 1, Math.round(p.x)));
+      const gy = Math.max(0, Math.min(this.H - 1, Math.round(p.y)));
+      const h = this.terrainData[gy * this.W + gx] || 0;
       const col = factions[p.faction_id]?.color || '#ffffff';
+      const wx = p.x - this.W / 2;
+      const wz = p.y - this.H / 2;
 
       const pylon = new THREE.Mesh(
         new THREE.CylinderGeometry(0.45, 0.9, 6.5, 8),
         new THREE.MeshStandardMaterial({ color: col, emissive: col, emissiveIntensity: 0.85 })
       );
-      pylon.position.set(p.x - this.W / 2, h + 3.25, p.y - this.H / 2);
+      pylon.position.set(wx, h + 3.25, wz);
       this.streamerGroup.add(pylon);
 
+      // Halo turns cyan on Turbo Boost, crimson on EMP Snare
+      let haloColor = '#ffffff';
+      if (p.speedBoostUntil && now < p.speedBoostUntil) {
+        haloColor = p.speedMult > 1 ? '#38bdf8' : '#ff2a6d';
+      }
       const halo = new THREE.Mesh(
         new THREE.TorusGeometry(1.6, 0.2, 8, 20),
-        new THREE.MeshBasicMaterial({ color: '#ffffff' })
+        new THREE.MeshBasicMaterial({ color: haloColor })
       );
       halo.rotation.x = Math.PI / 2;
-      halo.position.set(p.x - this.W / 2, h + 6.8, p.y - this.H / 2);
+      halo.position.set(wx, h + 6.8, wz);
       this.streamerGroup.add(halo);
+
+      // Draw travel path & destination ring while moving
+      if (p.targetX != null && p.targetY != null) {
+        const tx = Math.max(0, Math.min(this.W - 1, Math.round(p.targetX)));
+        const ty = Math.max(0, Math.min(this.H - 1, Math.round(p.targetY)));
+        const th = this.terrainData[ty * this.W + tx] || 0;
+        const twx = p.targetX - this.W / 2;
+        const twz = p.targetY - this.H / 2;
+
+        const lineGeo = new THREE.BufferGeometry().setFromPoints([
+          new THREE.Vector3(wx, h + 1.2, wz),
+          new THREE.Vector3(twx, th + 1.2, twz)
+        ]);
+        const line = new THREE.Line(
+          lineGeo,
+          new THREE.LineBasicMaterial({ color: col, transparent: true, opacity: 0.65 })
+        );
+        this.streamerGroup.add(line);
+
+        const marker = new THREE.Mesh(
+          new THREE.RingGeometry(0.9, 1.35, 16),
+          new THREE.MeshBasicMaterial({ color: col, side: THREE.DoubleSide, transparent: true, opacity: 0.8 })
+        );
+        marker.rotation.x = -Math.PI / 2;
+        marker.position.set(twx, th + 0.5, twz);
+        this.streamerGroup.add(marker);
+      }
     }
   }
 
@@ -269,8 +305,7 @@ export class NetwarScene {
           new THREE.MeshBasicMaterial({ color: col, transparent: true, opacity: 0.28, wireframe: true })
         );
         mesh.position.set(s.x - this.W / 2, h + 0.2, s.y - this.H / 2);
-      }
-		else if (s.type === 'mesh_node') {
+      } else if (s.type === 'mesh_node') {
         mesh = new THREE.Mesh(
           new THREE.DodecahedronGeometry(1.6),
           new THREE.MeshStandardMaterial({ color: col, emissive: col, emissiveIntensity: 0.9, wireframe: true })

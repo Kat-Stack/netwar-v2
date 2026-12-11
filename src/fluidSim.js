@@ -138,10 +138,13 @@ function stepSimulation(state, multipliers) {
     hub.ownerFactionId = ooze[idx] > 0.4 ? faction[idx] : 0;
   }
 
-  // 2. Streamers = Mobile Emitter Nodes
+  // 2. Streamers = Mobile Emitter Nodes (float-safe while traveling)
   for (const p of state.players) {
     if (p.role !== 'streamer' || p.x == null || p.y == null) continue;
-    const idx = p.y * W + p.x;
+    const gx = Math.round(p.x);
+    const gy = Math.round(p.y);
+    if (gx < 0 || gx >= W || gy < 0 || gy >= H) continue;
+    const idx = gy * W + gx;
     if (!land[idx]) continue;
 
     const nooMult = multipliers[p.faction_id] || 1.0;
@@ -162,7 +165,6 @@ function stepSimulation(state, multipliers) {
     const rangeBonus = hasPerk(s.factionId, 'highground') ? 2 : 0;
 
     if (s.type === 'mesh_node') {
-      // Sample 5x5 neighborhood — flips to whichever faction has the most ooze around it
       const totals = {};
       for (let dy = -2; dy <= 2; dy++) {
         for (let dx = -2; dx <= 2; dx++) {
@@ -184,7 +186,6 @@ function stepSimulation(state, multipliers) {
       }
       s.factionId = dominantFac;
 
-      // Emit boost ooze for the controlling faction
       const idx = s.y * W + s.x;
       if (land[idx] && dominantFac > 0) {
         if (faction[idx] === dominantFac || ooze[idx] <= 0.01) {
@@ -303,7 +304,6 @@ function getSparseCells() {
   return new Uint16Array(out);
 }
 
-
 function applySurge(x, y, factionId, radius = 4, amount = 10) {
   for (let dy = -radius; dy <= radius; dy++) {
     for (let dx = -radius; dx <= radius; dx++) {
@@ -320,7 +320,7 @@ function applySurge(x, y, factionId, radius = 4, amount = 10) {
 }
 
 function applyBlast(x, y, radius = 6, power = 500) {
-  const oozeDmg = Math.min(25, power / 20); // Scales 50..50000 onto the 0..25 ooze grid
+  const oozeDmg = Math.min(25, power / 20);
   for (let dy = -radius; dy <= radius; dy++) {
     for (let dx = -radius; dx <= radius; dx++) {
       if (dx * dx + dy * dy > radius * radius) continue;
@@ -347,10 +347,8 @@ function clearMap() {
   for (const hub of CITY_HUBS) hub.ownerFactionId = 0;
 }
 
-
 module.exports = {
   W, H, land, terrain, faction, CITY_HUBS,
   hasPerk, stepSimulation, getPackedOoze, getSparseCells,
   applySurge, applyBlast, convertFactionOoze, clearMap
 };
-

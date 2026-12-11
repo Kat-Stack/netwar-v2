@@ -94,7 +94,28 @@ const ITEMS = [
     prizePoolSplit: 0.7,
     desc: 'Apocalyptic regional wipe. Clears ooze and structures across a huge radius.',
     effect: { type: 'blast', radius: 20, power: 50000, destroysStructures: true }
+  },
+    {
+    id: 'turbo',
+    name: 'Turbo Boost (2.5x Speed)',
+    category: 'defensive',
+    price: 5,
+    warChestSplit: 0.5,
+    prizePoolSplit: 0.5,
+    desc: 'Supercharges the target streamer to 2.5x travel speed for 30 seconds.',
+    effect: { type: 'speed', mult: 2.5, durationMs: 30000 }
+  },
+  {
+    id: 'emp_slow',
+    name: 'EMP Snare (0.35x Speed)',
+    category: 'offensive',
+    price: 10,
+    warChestSplit: 0.5,
+    prizePoolSplit: 0.5,
+    desc: 'Cripples a rival streamer to 35% movement speed for 20 seconds.',
+    effect: { type: 'speed', mult: 0.35, durationMs: 20000 }
   }
+
 ];
 
 function getItemById(id) {
