@@ -1,0 +1,129 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Netwar // IRL GPS Companion</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; font-family: system-ui, sans-serif; }
+    body { background: #060a12; color: #e2e8f0; padding: 18px; max-width: 520px; margin: 0 auto; display: flex; flex-direction: column; gap: 14px; }
+    h1 { font-size: 18px; letter-spacing: 0.06em; text-transform: uppercase; color: #fbbf24; }
+    .card { background: #0f172a; border: 1px solid #1e293b; border-radius: 12px; padding: 15px; display: flex; flex-direction: column; gap: 10px; }
+    .row { display: flex; justify-content: space-between; align-items: center; gap: 10px; font-size: 13px; }
+    button { background: #0284c7; color: #fff; border: none; padding: 11px 14px; border-radius: 8px; font-weight: 700; cursor: pointer; font-size: 14px; }
+    button.active { background: #16a34a; }
+    button.sec { background: #1e293b; border: 1px solid #334155; font-size: 12px; padding: 8px 10px; }
+    .city-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+    .hint { font-size: 12px; color: #94a3b8; line-height: 1.4; }
+    .pill { padding: 4px 10px; border-radius: 999px; font-size: 12px; font-weight: 700; background: #1e293b; color: #fbbf24; }
+    label { display: flex; align-items: center; gap: 8px; font-size: 13px; cursor: pointer; }
+  </style>
+</head>
+<body>
+  <div class="row">
+    <h1>IRL GPS Companion</h1>
+    <a href="/" style="color:#38bdf8; text-decoration:none; font-size:13px;">&larr; Map</a>
+  </div>
+
+  <div class="card">
+    <div class="row">
+      <strong id="irl-handle" style="font-size:16px;">—</strong>
+      <span class="pill" id="irl-boost">Signal: 1.0x</span>
+    </div>
+    <div class="hint">
+      Linking live GPS gives you an immediate <strong>1.35x IRL Signal Boost</strong> (scaling up to
+      <strong>2.0x</strong> while moving IRL!). Coordinates automatically snap to coarse grid cells to
+      protect exact street-level privacy.
+    </div>
+    <label>
+      <input type="checkbox" id="hybrid-toggle" />
+      <span><strong>Hybrid Avatar Mode</strong> (keep IRL boost from walking, but pilot map node freely)</span>
+    </label>
+    <button id="gps-btn">Start Live IRL GPS Tracking</button>
+    <div class="hint" id="gps-status">GPS inactive.</div>
+  </div>
+
+  <div class="card">
+    <div class="row"><strong>Simulate IRL Ping (Desktop Testing)</strong></div>
+    <div class="hint">Test IRL GPS projection across North &amp; South America right from your laptop:</div>
+    <div class="city-grid">
+      <button class="sec" data-lat="40.71" data-lng="-74.00">NYC (40.7, -74.0)</button>
+      <button class="sec" data-lat="34.05" data-lng="-118.24">LA (34.0, -118.2)</button>
+      <button class="sec" data-lat="30.26" data-lng="-97.74">Austin (30.3, -97.7)</button>
+      <button class="sec" data-lat="25.76" data-lng="-80.19">Miami (25.8, -80.2)</button>
+      <button class="sec" data-lat="19.43" data-lng="-99.13">Mexico City</button>
+      <button class="sec" data-lat="4.71" data-lng="-74.07">Bogotá</button>
+      <button class="sec" data-lat="-23.55" data-lng="-46.63">São Paulo</button>
+      <button class="sec" data-lat="-34.60" data-lng="-58.38">Buenos Aires</button>
+    </div>
+  </div>
+
+  <script src="/socket.io/socket.io.js"></script>
+  <script>
+    const socket = io();
+    const handle = decodeURIComponent(window.location.pathname.split('/').pop() || '');
+    document.getElementById('irl-handle').textContent = handle || 'Unknown Handle';
+
+    let watchId = null;
+    const statusEl = document.getElementById('gps-status');
+    const boostEl = document.getElementById('irl-boost');
+    const gpsBtn = document.getElementById('gps-btn');
+    const hybridToggle = document.getElementById('hybrid-toggle');
+
+    function sendCoords(lat, lng) {
+      socket.emit('irlLocation', {
+        handle,
+        lat,
+        lng,
+        hybridAvatar: hybridToggle.checked
+      });
+    }
+
+    gpsBtn.onclick = () => {
+      if (watchId != null) {
+        navigator.geolocation.clearWatch(watchId);
+        watchId = null;
+        gpsBtn.textContent = 'Start Live IRL GPS Tracking';
+        gpsBtn.classList.remove('active');
+        statusEl.textContent = 'GPS tracking paused.';
+        return;
+      }
+      if (!navigator.geolocation) {
+        statusEl.textContent = 'Geolocation not supported in this browser.';
+        return;
+      }
+      gpsBtn.textContent = 'Stop IRL GPS Tracking';
+      gpsBtn.classList.add('active');
+      statusEl.textContent = 'Requesting GPS lock...';
+      watchId = navigator.geolocation.watchPosition(
+        (pos) => {
+          sendCoords(pos.coords.latitude, pos.coords.longitude);
+        },
+        (err) => {
+          statusEl.textContent = `GPS error: ${err.message}`;
+        },
+        { enableHighAccuracy: false, maximumAge: 5000, timeout: 10000 }
+      );
+    };
+
+    document.querySelectorAll('button[data-lat]').forEach((btn) => {
+      btn.onclick = () => {
+        const lat = Number(btn.dataset.lat) + (Math.random() - 0.5) * 0.02;
+        const lng = Number(btn.dataset.lng) + (Math.random() - 0.5) * 0.02;
+        sendCoords(lat, lng);
+      };
+    });
+
+    socket.on('irlAck', (res) => {
+      if (!res.ok) {
+        statusEl.textContent = res.reason || 'Could not update IRL GPS.';
+        return;
+      }
+      boostEl.textContent = `Signal: ${res.irlBoost}x`;
+      statusEl.textContent = `Synced to grid (${res.x}, ${res.y}) • Moved ~${res.movedMeters}m • ${
+        res.inBounds ? 'In Theater' : 'Outside Map (Hybrid Boost active)'
+      }`;
+    });
+  </script>
+</body>
+</html>

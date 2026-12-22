@@ -2,25 +2,38 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
-  <title>Netwar OBS Overlay</title>
+  <title>Netwar OBS Battle Overlay</title>
   <style>
     * { box-sizing: border-box; margin: 0; padding: 0; font-family: system-ui, sans-serif; }
     body { background: transparent; color: #f8fafc; overflow: hidden; padding: 20px; }
 
     #badge {
       display: inline-flex; flex-direction: column; gap: 6px;
-      background: rgba(7, 11, 18, 0.85); border: 2px solid #38bdf8;
-      border-radius: 12px; padding: 12px 16px; min-width: 260px;
-      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5);
+      background: rgba(6, 10, 18, 0.88); border: 2px solid #38bdf8;
+      border-radius: 12px; padding: 12px 16px; min-width: 295px;
+      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.55);
     }
     .top-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
     .handle { font-size: 16px; font-weight: 800; letter-spacing: 0.03em; }
     .faction-pill {
       font-size: 11px; font-weight: 700; text-transform: uppercase;
-      padding: 3px 8px; border-radius: 999px; color: #070b12;
+      padding: 3px 8px; border-radius: 999px; color: #060a12;
     }
-    .stats-row { display: flex; gap: 14px; font-size: 12px; color: #cbd5e1; }
+    .stats-row { display: flex; flex-wrap: wrap; gap: 12px; font-size: 12px; color: #cbd5e1; }
     .stat strong { color: #fff; }
+
+    #clash-banner {
+      margin-top: 12px; display: none; max-width: 440px;
+      background: rgba(15, 23, 42, 0.94); border: 2px solid #ff2a6d;
+      border-radius: 12px; padding: 12px 14px;
+      box-shadow: 0 10px 30px rgba(255, 42, 109, 0.35);
+    }
+    .clash-head { display: flex; justify-content: space-between; font-size: 13px; font-weight: 800; margin-bottom: 8px; }
+    .clash-track {
+      display: flex; height: 14px; border-radius: 999px; overflow: hidden;
+      background: #020617; border: 1px solid #334155;
+    }
+    .clash-sub { font-size: 11px; color: #cbd5e1; margin-top: 6px; text-align: center; }
 
     #vote-banner {
       margin-top: 10px; display: none; max-width: 360px;
@@ -28,11 +41,11 @@
       border-radius: 10px; padding: 10px 14px; font-size: 13px; font-weight: 700;
       animation: pulse 1.2s infinite;
     }
-    @keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.75; } }
+    @keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.72; } }
 
     #alert-box {
       position: fixed; bottom: 28px; left: 50%; transform: translateX(-50%);
-      background: rgba(7, 11, 18, 0.94); border: 2px solid #38bdf8;
+      background: rgba(6, 10, 18, 0.95); border: 2px solid #38bdf8;
       border-radius: 12px; padding: 14px 24px; font-size: 16px; font-weight: 700;
       text-align: center; opacity: 0; transition: opacity 0.3s ease;
       box-shadow: 0 10px 30px rgba(0, 0, 0, 0.65); pointer-events: none;
@@ -47,27 +60,48 @@
       <span class="faction-pill" id="ov-faction">—</span>
     </div>
     <div class="stats-row">
-      <span class="stat">US: <strong id="ov-ground">0.0%</strong></span>
-      <span class="stat">Sky: <strong id="ov-sky">0%</strong></span>
-      <span class="stat">Mult: <strong id="ov-mult">1.0x</strong></span>
+      <span class="stat">Turf: <strong id="ov-ground">0.0%</strong></span>
+      <span class="stat">Gang: <strong id="ov-gang">1.0x</strong></span>
+      <span class="stat">Flag: <strong id="ov-flag">Active</strong></span>
+      <span class="stat">Chat: <strong id="ov-hype">0/s</strong></span>
       <span class="stat">Chest: <strong id="ov-chest">$0</strong></span>
     </div>
+  </div>
+
+  <!-- TikTok Battle style Live Clash Tug-of-War Bar -->
+  <div id="clash-banner">
+    <div class="clash-head">
+      <span id="cl-a">A</span>
+      <span id="cl-timer">⚔️ LIVE CLASH</span>
+      <span id="cl-b">B</span>
+    </div>
+    <div class="clash-track">
+      <div id="cl-bar-a" style="width:50%; background:#38bdf8; transition:width 0.25s;"></div>
+      <div id="cl-bar-b" style="width:50%; background:#ff2a6d; transition:width 0.25s;"></div>
+    </div>
+    <div class="clash-sub" id="cl-sub">CHAT TO FUEL GOO • SHOP DROPS SWING THE BATTLE!</div>
   </div>
 
   <div id="vote-banner">⚡ FACTION VOTE LIVE — CHECK MAP!</div>
   <div id="alert-box"></div>
 
   <script src="/socket.io/socket.io.js"></script>
-  <script>
+  <script type="module">
+    import { safeColor } from '/js/escape.js';
+
     const socket = io();
     const targetHandle = decodeURIComponent(window.location.pathname.split('/').pop() || '');
 
-    let factions = {}, players = [], noosphere = { shares: {}, multipliers: {} };
-    let totalLand = 1, currentProposal = null, groundPct = 0;
+    let factions = {};
+    let players = [];
+    let clashes = [];
+    let totalLand = 1;
+    let currentProposal = null;
+    let groundPct = 0;
     let alertTimeout = null;
 
     function getPlayer() {
-      return players.find(p => p.handle.toLowerCase() === targetHandle.toLowerCase());
+      return players.find((p) => p.handle.toLowerCase() === targetHandle.toLowerCase());
     }
 
     function renderOverlay() {
@@ -82,70 +116,123 @@
       }
 
       const f = factions[p.faction_id];
-      const skyPct = ((noosphere.shares?.[f.id] || 0) * 100).toFixed(0);
-      const mult = noosphere.multipliers?.[f.id] || 1.0;
+      const fCol = safeColor(f.color);
 
-      badge.style.borderColor = f.color;
-      document.getElementById('ov-handle').textContent = p.handle;
+      badge.style.borderColor = fCol;
+      document.getElementById('ov-handle').textContent = p.irlLinked
+        ? `${p.handle} [IRL ${p.irlBoost}x]`
+        : p.handle;
+
       const pill = document.getElementById('ov-faction');
       pill.textContent = f.name;
-      pill.style.background = f.color;
+      pill.style.background = fCol;
 
       document.getElementById('ov-ground').textContent = `${groundPct.toFixed(1)}%`;
-      document.getElementById('ov-sky').textContent = `${skyPct}%`;
-      document.getElementById('ov-mult').textContent = `${mult}x`;
-      document.getElementById('ov-chest').textContent = `$${f.war_chest}`;
+      document.getElementById('ov-gang').textContent = `${p.gangMult || 1}x`;
+      document.getElementById('ov-hype').textContent = `${p.chatHype || 0}/s`;
+      document.getElementById('ov-chest').textContent = `$${f.war_chest || 0}`;
+
+      const stolen = p.stolenFlags?.length || 0;
+      if (p.hasFlag) {
+        document.getElementById('ov-flag').textContent = stolen ? `🚩 +${stolen}🏆` : '🚩 Active';
+      } else {
+        const secs = Math.max(0, Math.ceil(((p.flagRegenAt || 0) - Date.now()) / 1000));
+        document.getElementById('ov-flag').textContent = `⏳ ${secs}s`;
+      }
+
+      // Render active Proximity Clash Battle Bar if this streamer is fighting!
+      const clash = clashes.find((c) => c.aId === p.id || c.bId === p.id);
+      const clashEl = document.getElementById('clash-banner');
+      if (clash) {
+        clashEl.style.display = 'block';
+        const pctA = Math.round(((clash.momentum + 100) / 200) * 100);
+        const colA = safeColor(factions[clash.aFactionId]?.color, '#38bdf8');
+        const colB = safeColor(factions[clash.bFactionId]?.color, '#ff2a6d');
+        const secs = Math.max(0, Math.ceil((clash.endsAt - Date.now()) / 1000));
+
+        document.getElementById('cl-a').textContent = clash.aHandle;
+        document.getElementById('cl-a').style.color = colA;
+        document.getElementById('cl-b').textContent = clash.bHandle;
+        document.getElementById('cl-b').style.color = colB;
+        document.getElementById('cl-timer').textContent = `${clash.isTrueIrl ? '🔥 IRL CLASH' : '⚔️ CLASH'} ${secs}s`;
+        document.getElementById('cl-bar-a').style.width = `${pctA}%`;
+        document.getElementById('cl-bar-a').style.background = colA;
+        document.getElementById('cl-bar-b').style.width = `${100 - pctA}%`;
+        document.getElementById('cl-bar-b').style.background = colB;
+      } else {
+        clashEl.style.display = 'none';
+      }
 
       const banner = document.getElementById('vote-banner');
       if (currentProposal && currentProposal.affectedFactions.includes(p.faction_id)) {
         banner.style.display = 'block';
-        banner.textContent = currentProposal.type === 'SPLIT'
-          ? `⚡ SCHISM VOTE LIVE IN ${f.name.toUpperCase()}!`
-          : `🤝 MERGE VOTE LIVE FOR ${f.name.toUpperCase()}!`;
+        banner.textContent =
+          currentProposal.type === 'SPLIT'
+            ? `⚡ SCHISM VOTE LIVE IN ${f.name.toUpperCase()}!`
+            : `🤝 MERGE VOTE LIVE FOR ${f.name.toUpperCase()}!`;
       } else {
         banner.style.display = 'none';
       }
     }
 
     socket.on('init', (data) => {
-      factions = data.factions;
-      players = data.players;
-      noosphere = data.noosphere || { shares: {}, multipliers: {} };
+      factions = data.factions || {};
+      players = data.players || [];
+      clashes = data.clashes || [];
       currentProposal = data.proposal;
-      totalLand = data.land.filter(Boolean).length || 1;
+      totalLand = data.totalLandCells || (data.land || []).filter(Boolean).length || 1;
       renderOverlay();
     });
 
     socket.on('metaUpdate', (data) => {
-      factions = data.factions;
-      players = data.players;
-      noosphere = data.noosphere || { shares: {}, multipliers: {} };
+      factions = data.factions || factions;
+      players = data.players || players;
       currentProposal = data.proposal;
       renderOverlay();
     });
 
     socket.on('tick', (data) => {
-      const p = getPlayer();
-      if (!p) return;
-      const packed = new Uint8Array(data.ooze);
-      const facArr = new Uint8Array(data.faction);
-      let count = 0;
-      for (let i = 0; i < packed.length; i++) {
-        if (packed[i] > 1 && facArr[i] === p.faction_id) count++;
+      if (data.streamers) {
+        // Merge live streamer telemetry into players list
+        for (const s of data.streamers) {
+          const idx = players.findIndex((p) => p.id === s.id);
+          if (idx >= 0) players[idx] = s;
+          else players.push(s);
+        }
       }
-      groundPct = (count / totalLand) * 100;
-      document.getElementById('ov-ground').textContent = `${groundPct.toFixed(1)}%`;
+      if (data.clashes) clashes = data.clashes;
+
+      const p = getPlayer();
+      if (p && data.sparse) {
+        const bytes =
+          data.sparse instanceof ArrayBuffer
+            ? new Uint8Array(data.sparse)
+            : new Uint8Array(data.sparse.buffer, data.sparse.byteOffset, data.sparse.byteLength);
+        const view = new Uint16Array(bytes.buffer, bytes.byteOffset, Math.floor(bytes.byteLength / 2));
+        let count = 0;
+        for (let i = 0; i < view.length; i += 3) {
+          const facId = view[i + 1];
+          const amt = view[i + 2];
+          if (amt > 1 && facId === p.faction_id) count++;
+        }
+        groundPct = (count / totalLand) * 100;
+      }
+
+      renderOverlay();
     });
 
     socket.on('overlayAlert', (alert) => {
       const p = getPlayer();
       if (!p) return;
-      // Show alert if it targets this streamer or their faction
-      if (alert.targetHandle.toLowerCase() !== p.handle.toLowerCase() && alert.factionId !== p.faction_id) return;
-
+      if (
+        String(alert.targetHandle || '').toLowerCase() !== p.handle.toLowerCase() &&
+        alert.factionId !== p.faction_id
+      ) {
+        return;
+      }
       const box = document.getElementById('alert-box');
       box.textContent = alert.message;
-      box.style.borderColor = alert.color || '#38bdf8';
+      box.style.borderColor = safeColor(alert.color, '#38bdf8');
       box.classList.add('show');
       clearTimeout(alertTimeout);
       alertTimeout = setTimeout(() => box.classList.remove('show'), 4500);

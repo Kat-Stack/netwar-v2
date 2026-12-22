@@ -1,0 +1,31 @@
+services:
+  - type: web
+    name: netwar-ground-war
+    runtime: node
+    plan: starter
+    buildCommand: npm install
+    startCommand: node server.js
+    healthCheckPath: /health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: DEV_ADMIN
+        value: "false"
+      - key: COOKIE_SECURE
+        value: "true"
+      - key: MAP_PRESET
+        value: americas
+      - key: GAME_PACING
+        value: campaign
+      - key: SESSION_SECRET
+        generateValue: true
+      - key: DATABASE_URL
+        sync: false
+      - key: KICK_CLIENT_ID
+        sync: false
+      - key: KICK_CLIENT_SECRET
+        sync: false
+      - key: KICK_REDIRECT_URI
+        sync: false
+      - key: ADMIN_KICK_IDS
+        sync: false
