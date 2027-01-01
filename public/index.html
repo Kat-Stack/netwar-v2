@@ -362,11 +362,37 @@
   <!-- Toast Banner -->
   <div id="toast" role="status" aria-live="polite"></div>
 
-  <!-- 10a. Deploy / Login Modal -->
+  <!-- 10a-0. Dedicated Viewer Trooper Streamer-Search Modal -->
+  <div id="swarm-modal" class="overlay hidden" role="dialog" aria-modal="true" aria-label="Join Streamer Swarm">
+    <div class="modal swarm-modal-box">
+      <div class="modal-header">
+        <h2>🪖 Join a Streamer's Swarm</h2>
+        <button id="close-swarm-btn" class="icon-btn btn-ghost" type="button">✕</button>
+      </div>
+      <div class="hint">Pick the streamer you're fighting for — you'll drop straight onto the ground next to them (+1 goo / 4s, WASD to raid, press G to Go Dark).</div>
+
+      <div class="field">
+        <label for="swarm-search-input">Find Your Streamer</label>
+        <input id="swarm-search-input" type="search" maxlength="32" placeholder="🔍 Search streamer name..." autocomplete="off" />
+      </div>
+
+      <div id="swarm-streamer-list" class="swarm-list" role="listbox" aria-label="Active Streamers"></div>
+
+      <div class="field">
+        <label for="swarm-handle-input">Your Callsign (Optional)</label>
+        <input id="swarm-handle-input" maxlength="20" placeholder="Leave blank for random callsign" autocomplete="off" />
+      </div>
+
+      <button id="swarm-submit-btn" class="btn-cta-swarm" type="button" style="padding:10px; font-size:13px; justify-content:center;">🪖 Drop Onto Ground</button>
+      <button id="swarm-spectate-btn" class="btn-ghost" type="button">Continue Watching (Spectator Mode)</button>
+    </div>
+  </div>
+
+  <!-- 10a. Deploy / Login Modal (Streamers & Mods) -->
   <div id="login-modal" class="overlay hidden" role="dialog" aria-modal="true" aria-label="Join War">
     <div class="modal">
       <div class="modal-header">
-        <h2>Deploy to Netwar Ground War</h2>
+        <h2>Deploy Streamer / Mod</h2>
         <button id="close-login-btn" class="icon-btn btn-ghost" type="button">✕</button>
       </div>
 
@@ -383,7 +409,6 @@
       <div class="field">
         <label for="role-select">Role</label>
         <select id="role-select">
-          <option value="trooper">🪖 Viewer Trooper (WASD Swarm • +1 Goo / 4s)</option>
           <option value="streamer">Streamer (Living Node + Flag Carrier)</option>
           <option value="mod">Moderator (Satellite View + Walls &amp; Towers)</option>
         </select>

@@ -2004,10 +2004,12 @@ socket.on('trooperJoined', (trooper) => {
   if (idx >= 0) worldTroopers[idx] = trooper;
   else worldTroopers.push(trooper);
   $('login-modal').classList.add('hidden');
+  $('swarm-modal')?.classList.add('hidden');
   renderTopActions();
   renderActionDock();
   enterGroundPov(trooper, { locked: false });
-  showToast(`🪖 Enlisted as ${trooper.handle}! WASD / click to raid (+${trooper.gooPerEmit || 1} goo / ${trooper.emitIntervalSec || 4}s)`);
+  const withText = trooper.joinedStreamer ? ` with ${trooper.joinedStreamer}` : '';
+  showToast(`🪖 Enlisted as ${trooper.handle}${withText}! WASD / click to raid (+${trooper.gooPerEmit || 1} goo / ${trooper.emitIntervalSec || 4}s)`);
 });
 
 socket.on('trooperStealthState', ({ stealth } = {}) => {
@@ -2145,12 +2147,173 @@ if (window.innerWidth <= 960) {
   setScoreboardCollapsed(true);
 }
 
+// --- Dedicated Viewer Trooper Streamer-Search Modal ---
+let swarmSelectedStreamerId = null;
+let swarmSelectedFactionId = null;
+
+function renderSwarmStreamerList() {
+  const listEl = $('swarm-streamer-list');
+  const submitBtn = $('swarm-submit-btn');
+  if (!listEl) return;
+
+  const q = ($('swarm-search-input')?.value || '').trim().toLowerCase();
+  const streamers = worldPlayers
+    .filter((p) => p && p.role === 'streamer' && !p.isDecoy)
+    .sort((a, b) => {
+      const aLive = a.presence === 'live' || a.is_bot ? 1 : 0;
+      const bLive = b.presence === 'live' || b.is_bot ? 1 : 0;
+      if (bLive !== aLive) return bLive - aLive;
+      return String(a.handle || '').localeCompare(String(b.handle || ''));
+    });
+
+  const troopCountByFac = {};
+  for (const t of worldTroopers || []) {
+    troopCountByFac[t.faction_id] = (troopCountByFac[t.faction_id] || 0) + 1;
+  }
+
+  const filtered = q
+    ? streamers.filter((s) => {
+        const facName = (worldFactions[s.faction_id]?.name || '').toLowerCase();
+        return String(s.handle || '').toLowerCase().includes(q) || facName.includes(q);
+      })
+    : streamers;
+
+  if (filtered.length > 0) {
+    swarmSelectedFactionId = null;
+    if (!filtered.some((s) => s.id === swarmSelectedStreamerId)) {
+      swarmSelectedStreamerId = filtered[0].id;
+    }
+
+    listEl.innerHTML = filtered
+      .map((s) => {
+        const fac = worldFactions[s.faction_id];
+        const col = safeColor(fac?.color, '#4ade80');
+        const isLive = s.presence === 'live' || s.is_bot;
+        const tCount = troopCountByFac[s.faction_id] || 0;
+        const selected = s.id === swarmSelectedStreamerId ? 'selected' : '';
+        return `
+          <button type="button" class="swarm-card ${selected}" data-streamer-id="${s.id}" role="option" aria-selected="${Boolean(selected)}">
+            <div class="swarm-card-left">
+              <span class="swatch" style="background:${col}; color:${col};"></span>
+              <div style="min-width:0;">
+                <div class="swarm-card-name">${escapeHtml(s.handle)}</div>
+                <div class="swarm-card-sub">${escapeHtml(fac?.name || 'Faction')} · 🪖 ${tCount} in swarm</div>
+              </div>
+            </div>
+            <div class="swarm-card-right">
+              <span class="swarm-live-pill ${isLive ? '' : 'resting'}">${isLive ? '● LIVE' : '💤 REST'}</span>
+            </div>
+          </button>
+        `;
+      })
+      .join('');
+
+    listEl.querySelectorAll('.swarm-card[data-streamer-id]').forEach((btn) => {
+      btn.onclick = () => {
+        swarmSelectedStreamerId = Number(btn.dataset.streamerId);
+        renderSwarmStreamerList();
+      };
+      btn.ondblclick = () => {
+        swarmSelectedStreamerId = Number(btn.dataset.streamerId);
+        submitSwarmJoin();
+      };
+    });
+
+    const chosen = filtered.find((s) => s.id === swarmSelectedStreamerId);
+    if (submitBtn && chosen) {
+      submitBtn.textContent = `🪖 Drop In with ${chosen.handle}`;
+    }
+    return;
+  }
+
+  // Fallback if no streamers match (or zero streamers deployed yet)
+  swarmSelectedStreamerId = null;
+  if (streamers.length > 0 && q) {
+    listEl.innerHTML = `<div class="swarm-empty">No streamer matching "${escapeHtml(q)}". Try another name.</div>`;
+    if (submitBtn) submitBtn.textContent = '🪖 Drop Onto Ground';
+    return;
+  }
+
+  // No streamers deployed yet — let viewer pick any starter faction cleanly
+  const facs = Object.values(worldFactions || {});
+  if (!facs.some((f) => f.id === swarmSelectedFactionId)) {
+    swarmSelectedFactionId = facs[0]?.id ?? 'auto';
+  }
+  listEl.innerHTML =
+    `<div class="hint" style="margin-bottom:2px;">No streamers deployed yet — pick a faction to start raiding:</div>` +
+    facs
+      .map((f) => {
+        const col = safeColor(f.color, '#4ade80');
+        const selected = f.id === swarmSelectedFactionId ? 'selected' : '';
+        return `
+          <button type="button" class="swarm-card ${selected}" data-fac-id="${f.id}">
+            <div class="swarm-card-left">
+              <span class="swatch" style="background:${col}; color:${col};"></span>
+              <div class="swarm-card-name">${escapeHtml(f.name)}</div>
+            </div>
+            <span class="swarm-live-pill">🪖 ${troopCountByFac[f.id] || 0}</span>
+          </button>
+        `;
+      })
+      .join('');
+
+  listEl.querySelectorAll('.swarm-card[data-fac-id]').forEach((btn) => {
+    btn.onclick = () => {
+      swarmSelectedFactionId = Number(btn.dataset.facId);
+      renderSwarmStreamerList();
+    };
+  });
+  if (submitBtn) {
+    const f = worldFactions[swarmSelectedFactionId];
+    submitBtn.textContent = f ? `🪖 Drop In for ${f.name}` : '🪖 Drop Onto Ground';
+  }
+}
+
+function submitSwarmJoin() {
+  const handle = ($('swarm-handle-input')?.value || '').trim();
+  if (swarmSelectedStreamerId != null) {
+    socket.emit('joinTrooper', {
+      handle: handle || undefined,
+      targetStreamerId: swarmSelectedStreamerId
+    });
+  } else {
+    socket.emit('joinTrooper', {
+      handle: handle || undefined,
+      factionId: swarmSelectedFactionId ?? 'auto'
+    });
+  }
+}
+
+function openSwarmModal() {
+  const search = $('swarm-search-input');
+  if (search) search.value = '';
+  renderSwarmStreamerList();
+  $('swarm-modal')?.classList.remove('hidden');
+  setTimeout(() => search?.focus(), 30);
+}
+
 // --- Top-Right CTA & Profile Popover Interactions ---
-onClick('cta-swarm', () => {
-  if ($('role-select')) $('role-select').value = 'trooper';
-  syncModCodeVisibility();
-  $('login-modal').classList.remove('hidden');
-});
+onClick('cta-swarm', openSwarmModal);
+onClick('close-swarm-btn', () => $('swarm-modal')?.classList.add('hidden'));
+onClick('swarm-spectate-btn', () => $('swarm-modal')?.classList.add('hidden'));
+onClick('swarm-submit-btn', submitSwarmJoin);
+if ($('swarm-search-input')) {
+  $('swarm-search-input').oninput = renderSwarmStreamerList;
+  $('swarm-search-input').onkeydown = (e) => {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      submitSwarmJoin();
+    }
+  };
+}
+if ($('swarm-handle-input')) {
+  $('swarm-handle-input').onkeydown = (e) => {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      submitSwarmJoin();
+    }
+  };
+}
 onClick('cta-join', () => {
   if ($('role-select')) $('role-select').value = 'streamer';
   syncModCodeVisibility();
@@ -2555,6 +2718,7 @@ window.addEventListener('keydown', (e) => {
     if (!$('confirm-modal').classList.contains('hidden')) return closeConfirmModal();
     if ($('help-modal') && !$('help-modal').classList.contains('hidden')) return $('help-modal').classList.add('hidden');
     if (!$('diplomacy-modal').classList.contains('hidden')) return $('diplomacy-modal').classList.add('hidden');
+    if ($('swarm-modal') && !$('swarm-modal').classList.contains('hidden')) return $('swarm-modal').classList.add('hidden');
     if (!$('login-modal').classList.contains('hidden')) return $('login-modal').classList.add('hidden');
     if (!$('chat-popover').classList.contains('hidden')) {
       $('chat-popover').classList.add('hidden');

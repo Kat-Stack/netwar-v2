@@ -1961,7 +1961,20 @@ io.on('connection', (socket) => {
     if (rateLimit('joinTrooper', 1000)) return;
     // Leave streamer/mod online map when switching to Trooper so fog-of-war reflects Trooper faction!
     onlinePlayers.delete(socket.id);
-    const factionId = p.factionId;
+
+    let targetStreamer = null;
+    if (p.targetStreamerId != null) {
+      targetStreamer = store.state.players.find(
+        (pl) => pl.role === 'streamer' && pl.id === Number(p.targetStreamerId)
+      );
+    } else if (p.targetStreamerHandle) {
+      const h = String(p.targetStreamerHandle).trim().toLowerCase();
+      targetStreamer = store.state.players.find(
+        (pl) => pl.role === 'streamer' && pl.handle.toLowerCase() === h
+      );
+    }
+
+    const factionId = targetStreamer ? targetStreamer.faction_id : p.factionId;
     const targetFacId =
       factionId === 'auto' || !factionId || !store.state.factions[Number(factionId)]
         ? pickBalancedFactionId()
@@ -1972,12 +1985,22 @@ io.on('connection', (socket) => {
       sanitizeText(p.handle ?? socket.request.session?.kickUser?.username ?? '', 20) ||
       `Chatter_${socket.id.slice(0, 4)}`;
 
+    let spawnPos = null;
+    if (targetStreamer && targetStreamer.x != null && targetStreamer.y != null && sim.isPlayable(targetStreamer.x, targetStreamer.y)) {
+      const jx = targetStreamer.x + (Math.random() - 0.5) * 4;
+      const jy = targetStreamer.y + (Math.random() - 0.5) * 4;
+      spawnPos = sim.isPlayable(jx, jy)
+        ? { x: Number(jx.toFixed(4)), y: Number(jy.toFixed(4)) }
+        : sim.snapToPlayableLand(targetStreamer.x, targetStreamer.y);
+    }
+
     const res = troopers.enlist({
       socketId: socket.id,
       ip,
       handle: cleanHandle,
       factionId: targetFacId,
-      state: store.state
+      state: store.state,
+      spawnPos
     });
     if (!res.ok) return socket.emit('toast', res.reason);
 
@@ -1987,6 +2010,7 @@ io.on('connection', (socket) => {
       faction_id: res.trooper.faction_id,
       x: res.trooper.x,
       y: res.trooper.y,
+      joinedStreamer: targetStreamer?.handle || null,
       emitIntervalSec: Math.round((CONFIG.TROOPER_EMIT_TICKS * CONFIG.TICK_MS) / 1000),
       gooPerEmit: CONFIG.TROOPER_GOO_AMOUNT
     });
