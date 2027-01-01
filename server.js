@@ -7,13 +7,16 @@ import { fileURLToPath } from 'node:url';
 import session from 'express-session';
 import { Server } from 'socket.io';
 
-import { CONFIG, PACING_PRESETS, applyPacingPreset } from './src/config.js';
+import { CONFIG, PACING_PRESETS, applyPacingPreset, getCampaignAct } from './src/config.js';
 import { listMapPresets } from './src/maps/index.js';
 import { GameStore, randomBrightColor } from './src/store.js';
-import { FluidSim } from './src/sim/fluidSim.js';
-import { setWaypoint, applySpeedModifier, updateIrlGps, stepMovement } from './src/sim/movement.js';
+import { FluidSim, normalizeStructureType } from './src/sim/fluidSim.js';
+import { setWaypoint, applySpeedModifier, updateIrlGps, disableIrlGps, stepMovement } from './src/sim/movement.js';
 import { SafezoneController } from './src/sim/safezone.js';
 import { CombatSystem } from './src/sim/combat.js';
+import { CrateController } from './src/sim/crates.js';
+import { TrooperSystem } from './src/sim/troopers.js';
+import { ElectronicWarfareSystem } from './src/sim/ew.js';
 import { DiplomacyController } from './src/diplomacy.js';
 import { ITEMS, getItemById } from './src/items.js';
 import { ChatFuelManager } from './src/chat/manager.js';
@@ -21,17 +24,23 @@ import * as timelapse from './src/timelapse.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
+const isProd = process.env.NODE_ENV === 'production';
+const DEV_ADMIN_ENABLED = isProd
+  ? process.env.DEV_ADMIN === 'true'
+  : process.env.DEV_ADMIN !== 'false';
+const USING_DEV_SESSION_SECRET = !process.env.SESSION_SECRET;
+
 const app = express();
 app.set('trust proxy', 1);
-app.use(express.json());
+app.use(express.json({ limit: '16kb' }));
 
 const server = http.createServer(app);
-const io = new Server(server);
+const io = new Server(server, { maxHttpBufferSize: 1e5 });
 
 const sessionMiddleware = session({
   secret: process.env.SESSION_SECRET || 'netwar_ctf_dev_secret',
   resave: false,
-  saveUninitialized: true,
+  saveUninitialized: false,
   cookie: {
     maxAge: 14 * 24 * 60 * 60 * 1000,
     sameSite: 'lax',
@@ -50,27 +59,30 @@ app.use(
   })
 );
 
-// --- Core Game Systems ---
+// --- Core Game Systems (loaded & hydrated in boot() after store.init()) ---
 const store = new GameStore();
-const sim = new FluidSim(CONFIG.MAP_PRESET);
+const sim = new FluidSim(CONFIG.MAP_PRESET, 0);
 const safezone = new SafezoneController(sim);
 const combat = new CombatSystem();
+const crates = new CrateController(sim);
+const troopers = new TrooperSystem(sim);
+const ew = new ElectronicWarfareSystem(sim);
 const diplomacy = new DiplomacyController(store, sim);
-const chatFuel = new ChatFuelManager({
-  store,
-  sim,
-  combat,
-  onPulse: (pulse) => {
-    io.emit('chatPulse', pulse);
-  }
-});
 
 const onlinePlayers = new Map(); // socketId -> playerId
+const targetItemCooldowns = new Map(); // `${targetPlayerId}:${itemId}` -> expiresAt
+const hubBountyCooldowns = new Map(); // hubId -> expiresAt
+const crateBlockedNoticeAt = new Map(); // `${playerId}:${crateId}` -> lastToastAt
+const sessionBetaCredits = new Map(); // sessionId -> remaining beta credits
+const chatIngestRate = new Map(); // ip -> { count, resetAt }
+const loginIpLastAt = new Map(); // ip -> lastLoginMs
+
 let paused = false;
 let roundEnding = false;
 let tickCount = 0;
+let demoSeq = 1;
 
-// Season 2 hook: external faction multipliers (e.g. Noosphere clip cloud) can plug straight in here
+// Season 2 hook: external faction multipliers (e.g. clip clouds) plug straight in here
 const externalMultipliers = {};
 
 const ADMIN_KICK_IDS = new Set(
@@ -81,26 +93,343 @@ const ADMIN_KICK_IDS = new Set(
 );
 
 function isSocketAdmin(socket) {
-  if (process.env.DEV_ADMIN !== 'false') return true;
+  if (DEV_ADMIN_ENABLED) return true;
   const ku = socket.request.session?.kickUser;
   return Boolean(ku && ADMIN_KICK_IDS.has(String(ku.id)));
+}
+
+function sanitizeText(value, maxLen = 24) {
+  return String(value ?? '')
+    .replace(/[\x00-\x1F\x7F<>"'\u202A-\u202E\u2066-\u2069]/g, '')
+    .trim()
+    .slice(0, maxLen);
+}
+
+function getSocketIp(socket) {
+  const fwd = socket.handshake?.headers?.['x-forwarded-for'];
+  if (typeof fwd === 'string' && fwd.trim()) {
+    return fwd.split(',')[0].trim();
+  }
+  return socket.handshake?.address || 'local';
+}
+
+function getSessionCreditKey(socket) {
+  return socket.request?.sessionID || `sock:${socket.id}`;
+}
+
+function getSessionBetaCredits(socket) {
+  const key = getSessionCreditKey(socket);
+  if (!sessionBetaCredits.has(key)) {
+    const fromSess = socket.request?.session?.betaCredits;
+    const initVal = Number.isFinite(Number(fromSess)) ? Number(fromSess) : 200;
+    sessionBetaCredits.set(key, initVal);
+  }
+  return sessionBetaCredits.get(key);
+}
+
+function setSessionBetaCredits(socket, amount) {
+  const key = getSessionCreditKey(socket);
+  const val = Math.max(0, Number(amount) || 0);
+  sessionBetaCredits.set(key, val);
+  if (socket.request?.session) {
+    socket.request.session.betaCredits = val;
+    socket.request.session.save(() => {});
+  }
+  return val;
+}
+
+function getViewerFactionId(sock, playersById = null) {
+  if (!sock) return null;
+  if (sock.handshake?.query?.role === 'overlay') return null;
+  if (sock.data?.adminGodMode && isSocketAdmin(sock)) return null;
+  const pId = onlinePlayers.get(sock.id);
+  if (pId != null) {
+    const pl = playersById ? playersById.get(pId) : store.state.players.find((x) => x.id === pId);
+    if (pl) return pl.faction_id;
+  }
+  const tr = troopers.getBySocket(sock.id);
+  if (tr) return tr.faction_id;
+  return null;
+}
+
+function filterPlayersForViewer(rawPlayers, viewerFacId, now = Date.now()) {
+  if (viewerFacId == null) return rawPlayers;
+  return rawPlayers.map((ps) => {
+    if (
+      ps.role === 'streamer' &&
+      ps.x != null &&
+      ps.y != null &&
+      ew.isJammedForViewer(ps.x, ps.y, ps.faction_id, viewerFacId, now)
+    ) {
+      return {
+        ...ps,
+        x: null,
+        y: null,
+        targetX: null,
+        targetY: null,
+        jammed: true
+      };
+    }
+    return ps;
+  });
+}
+
+function isIrlAuthorized(socket, player, payloadToken = null) {
+  if (!player) return false;
+  if (onlinePlayers.get(socket.id) === player.id) return true;
+  const sessKickId = socket.request?.session?.kickUser?.id;
+  if (sessKickId && player.kick_id && String(sessKickId) === String(player.kick_id)) return true;
+  if (isSocketAdmin(socket)) return true;
+  if (payloadToken && player.irl_token && String(payloadToken) === String(player.irl_token)) return true;
+  if (!isProd && DEV_ADMIN_ENABLED) return true;
+  return false;
+}
+
+function returnStolenFlagsOnRest(player) {
+  if (!player.stolenFlags?.length) return false;
+  for (const tf of player.stolenFlags) {
+    const owner = store.state.players.find((pl) => pl.id === tf.fromPlayerId);
+    if (owner) {
+      owner.hasFlag = true;
+      owner.flagRegenAt = 0;
+      owner.gooHijackedByFactionId = null;
+      owner.gooHijackedByPlayerId = null;
+      owner.gooHijackedByHandle = null;
+      owner.gooHijackedUntil = 0;
+    }
+  }
+  player.stolenFlags = [];
+  return true;
+}
+
+function clearAllTransientSystems() {
+  combat.reset();
+  crates.reset();
+  troopers.reset();
+  ew.reset();
+  diplomacy.reset();
+  targetItemCooldowns.clear();
+  hubBountyCooldowns.clear();
+  crateBlockedNoticeAt.clear();
 }
 
 function base64Url(buf) {
   return buf.toString('base64').replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 }
 
-function findRandomLandCell() {
-  for (let tries = 0; tries < 250; tries++) {
-    const x = 4 + Math.floor(Math.random() * (sim.W - 8));
-    const y = 4 + Math.floor(Math.random() * (sim.H - 8));
-    if (!sim.land[y * sim.W + x]) continue;
-    const tooClose = store.state.players.some(
-      (p) => p.x != null && Math.hypot(p.x - x, p.y - y) < 8
-    );
-    if (!tooClose) return { x, y };
+function wakeStreamer(player, _reason = 'activity', now = Date.now()) {
+  if (!player || player.role !== 'streamer') return;
+  const wasResting = player.presence !== 'live';
+  player.presence = 'live';
+  player.lastActiveAt = now;
+  player.liveUntil = player.is_bot ? Number.MAX_SAFE_INTEGER : now + CONFIG.LIVE_IDLE_TIMEOUT_MS;
+  if (wasResting && !player.is_bot) {
+    io.emit('toast', {
+      message: `🔴 ${player.handle} went LIVE on the battlefield!`,
+      x: player.x,
+      y: player.y,
+      zoom: 5.5
+    });
   }
-  return sim.map.snapToNearestLand(sim.W / 2, sim.H / 2);
+}
+
+const chatFuel = new ChatFuelManager({
+  store,
+  sim,
+  combat,
+  arePactAllies: (fa, fb) => diplomacy.arePactAllies(fa, fb),
+  onWake: (player, reason, ts) => wakeStreamer(player, reason, ts),
+  onPulse: (pulse) => {
+    io.emit('chatPulse', pulse);
+  }
+});
+
+// --- 30-Day Campaign, Frontier & Anti-Snowball Helpers ---
+function getCampaignDay(now = Date.now()) {
+  const c = store.state.campaign;
+  const elapsedMs = Math.max(0, now - (c.startedAt || now));
+  return Math.max(1, Math.floor(elapsedMs / 86_400_000) + 1);
+}
+
+function computeCrownAndUnderdogs() {
+  const factions = Object.values(store.state.factions).filter((f) =>
+    store.state.players.some((p) => p.faction_id === f.id)
+  );
+  factions.sort((a, b) => (b.war_score || 0) - (a.war_score || 0));
+
+  let crownFactionId = null;
+  const top = factions[0];
+  const second = factions[1];
+  if (top && (top.war_score || 0) >= CONFIG.CROWN_MIN_SCORE) {
+    const secondScore = second ? second.war_score || 0 : 0;
+    if (secondScore === 0 || top.war_score >= secondScore * CONFIG.CROWN_LEAD_RATIO) {
+      crownFactionId = top.id;
+    }
+  }
+
+  const underdogGooMults = {};
+  const underdogScoreMults = {};
+  const topScore = top?.war_score || 0;
+  for (const f of Object.values(store.state.factions)) {
+    if (topScore >= CONFIG.CROWN_MIN_SCORE) {
+      const gap = Math.max(0, 1 - (f.war_score || 0) / topScore);
+      underdogGooMults[f.id] = Number((1.0 + Math.min(0.4, gap * 0.45)).toFixed(3));
+      underdogScoreMults[f.id] = Number((1.0 + Math.min(0.25, gap * 0.3)).toFixed(3));
+    } else {
+      underdogGooMults[f.id] = 1.0;
+      underdogScoreMults[f.id] = 1.0;
+    }
+  }
+
+  return { crownFactionId, underdogGooMults, underdogScoreMults };
+}
+
+function buildStandings(counts = null, crownFactionId = null) {
+  const cellCounts = counts || sim.getFactionCellCounts();
+  const totalPlayable = Math.max(1, sim.playableLandCells);
+  const activeFactions = Object.values(store.state.factions).filter(
+    (f) => store.state.players.some((p) => p.faction_id === f.id) || (cellCounts[f.id] || 0) > 0
+  );
+  const list = (activeFactions.length ? activeFactions : Object.values(store.state.factions)).map((f) => {
+    const members = store.state.players.filter((p) => p.faction_id === f.id);
+    const streamers = members.filter((p) => p.role === 'streamer');
+    const liveCount = streamers.filter((p) => p.presence === 'live' || p.is_bot).length;
+    const cells = cellCounts[f.id] || 0;
+    return {
+      id: f.id,
+      name: f.name,
+      color: f.color,
+      warScore: Math.round(f.war_score || 0),
+      warChest: Math.round(f.war_chest || 0),
+      flagsCaptured: f.flags_captured || 0,
+      turfPct: Number(((cells / totalPlayable) * 100).toFixed(1)),
+      memberCount: members.length,
+      streamerCount: streamers.length,
+      liveCount,
+      trooperCount: troopers.getCountByFaction(f.id),
+      isCrown: crownFactionId === f.id
+    };
+  });
+  list.sort((a, b) => b.warScore - a.warScore || b.turfPct - a.turfPct);
+  return list;
+}
+
+function getCampaignSummary(now = Date.now(), crownFactionId = null) {
+  const c = store.state.campaign;
+  const totalDays = c.durationDays || CONFIG.CAMPAIGN_DURATION_DAYS;
+  const day = Math.min(totalDays, getCampaignDay(now));
+  const act = getCampaignAct(day);
+  const endsAt = (c.startedAt || now) + totalDays * 86_400_000;
+  const remainingMs = Math.max(0, endsAt - now);
+  const elapsedPct = Math.min(100, Math.round(((now - (c.startedAt || now)) / (totalDays * 86_400_000)) * 100));
+
+  return {
+    campaignId: c.campaignId,
+    day,
+    totalDays,
+    actName: act.name,
+    weekMult: act.mult,
+    startedAt: c.startedAt,
+    endsAt,
+    remainingMs,
+    elapsedPct,
+    prizePool: store.state.prizePool,
+    frontierOverride: c.frontierOverride,
+    crownFactionId,
+    frontier: sim.getFrontierPublic()
+  };
+}
+
+function evaluateFrontierExpansion(announce = true) {
+  const c = store.state.campaign;
+  const stages = sim.frontierStages || [];
+  if (!stages.length) return false;
+
+  const day = getCampaignDay();
+  const deployedStreamers = store.state.players.filter((p) => p.role === 'streamer' && p.x != null).length;
+
+  let nextStage;
+  if (c.frontierOverride != null) {
+    nextStage = Math.max(0, Math.min(stages.length - 1, Number(c.frontierOverride)));
+  } else {
+    const byCount = stages.reduce((best, st, idx) => (deployedStreamers >= (st.minStreamers || 0) ? idx : best), 0);
+    const byDay = stages.reduce((best, st, idx) => (day >= (st.minDay || 1) ? idx : best), 0);
+    nextStage = Math.max(c.frontierStage || 0, sim.frontierStage || 0, byCount, byDay);
+  }
+
+  if (nextStage === sim.frontierStage && c.frontierStage === nextStage) return false;
+
+  const expanded = nextStage > sim.frontierStage;
+  const frontierInfo = sim.setFrontierStage(nextStage);
+  c.frontierStage = nextStage;
+  store.saveCampaignState().catch(() => {});
+
+  if (announce && expanded) {
+    const msg = `⚡ STORMWALL LIFTED! ${frontierInfo.name} unlocked (${frontierInfo.unlockPct}% of ${sim.map.name} open)!`;
+    store.logEvent('FRONTIER', msg).catch(() => {});
+    io.emit('toast', { message: msg, sfx: 'safezone' });
+    io.emit('mapEffect', { type: 'frontier_expand', stage: nextStage, unlockPct: frontierInfo.unlockPct });
+    recordEventTimelapse('FRONTIER', msg);
+  }
+  return true;
+}
+
+function recordEventTimelapse(type, label) {
+  const sparse = sim.getSparseTriples();
+  if (!sparse.length) return;
+  const { crownFactionId } = computeCrownAndUnderdogs();
+  timelapse.recordSnapshot(store.state, sparse, {
+    W: sim.W,
+    H: sim.H,
+    mapId: sim.map.id,
+    day: getCampaignDay(),
+    totalDays: store.state.campaign.durationDays,
+    frontier: sim.getFrontierPublic(),
+    standings: buildStandings(null, crownFactionId),
+    event: { type, label }
+  });
+}
+
+function findPlayableSpawnCell(preferRim = false) {
+  let best = null;
+  let bestScore = -Infinity;
+  const pool = sim.playableCells;
+  const usePool = pool && pool.length > 0;
+
+  for (let tries = 0; tries < (usePool ? 120 : 260); tries++) {
+    let x;
+    let y;
+    let idx;
+    if (usePool) {
+      idx = pool[Math.floor(Math.random() * pool.length)];
+      x = idx % sim.W;
+      y = Math.floor(idx / sim.W);
+      if (x < 2 || x >= sim.W - 2 || y < 2 || y >= sim.H - 2) continue;
+    } else {
+      x = 4 + Math.floor(Math.random() * (sim.W - 8));
+      y = 4 + Math.floor(Math.random() * (sim.H - 8));
+      idx = y * sim.W + x;
+      if (!sim.playable[idx]) continue;
+    }
+
+    let minDist = 60;
+    for (const p of store.state.players) {
+      if (p.role === 'streamer' && p.x != null) {
+        minDist = Math.min(minDist, Math.hypot(p.x - x, p.y - y));
+      }
+    }
+    const oozePenalty = sim.ooze[idx] * 2.5;
+    const score = minDist - oozePenalty + (preferRim ? Math.random() * 6 : 0);
+    if (score > bestScore) {
+      bestScore = score;
+      best = { x, y };
+    }
+    if (!preferRim && minDist >= 10 && sim.ooze[idx] < 0.5) return { x, y };
+  }
+
+  if (best) return best;
+  const st = sim.frontierStages[0] || { cx: sim.W / 2, cy: sim.H / 2 };
+  return sim.snapToPlayableLand(st.cx, st.cy);
 }
 
 function pickBalancedFactionId() {
@@ -114,7 +443,6 @@ function pickBalancedFactionId() {
   return ids[0];
 }
 
-// Strip private mod_invite_code from public faction broadcasts!
 function publicFactionsMap() {
   const out = {};
   for (const [id, f] of Object.entries(store.state.factions)) {
@@ -123,15 +451,17 @@ function publicFactionsMap() {
       name: f.name,
       color: f.color,
       parent_id: f.parent_id,
-      war_chest: f.war_chest,
-      domination_score: f.domination_score,
-      flags_captured: f.flags_captured
+      war_chest: Math.round(f.war_chest || 0),
+      war_score: Math.round(f.war_score || 0),
+      domination_score: Math.round(f.domination_score || 0),
+      flags_captured: f.flags_captured || 0
     };
   }
   return out;
 }
 
 function publicPlayerSummary(p) {
+  const now = Date.now();
   return {
     id: p.id,
     handle: p.handle,
@@ -142,6 +472,10 @@ function publicPlayerSummary(p) {
     targetX: p.targetX,
     targetY: p.targetY,
     is_bot: p.is_bot,
+    presence: p.is_bot ? 'live' : p.presence || 'resting',
+    isLive: p.is_bot || p.presence === 'live',
+    rebelActive: (p.rebelLiveTicks || 0) > 0,
+    rebelShielded: (p.rebelShieldUntil || 0) > now,
     speedMult: p.speedMult,
     speedBoostUntil: p.speedBoostUntil,
     irlLinked: p.irlLinked,
@@ -152,6 +486,11 @@ function publicPlayerSummary(p) {
     hasFlag: p.hasFlag,
     flagRegenAt: p.flagRegenAt,
     stolenFlags: p.stolenFlags,
+    gooHijackedByFactionId: p.gooHijackedUntil && now < p.gooHijackedUntil ? p.gooHijackedByFactionId : null,
+    gooHijackedByHandle: p.gooHijackedUntil && now < p.gooHijackedUntil ? p.gooHijackedByHandle : null,
+    gooHijackedUntil: p.gooHijackedUntil && now < p.gooHijackedUntil ? p.gooHijackedUntil : 0,
+    encircledQuadrants: p.encircledQuadrants || 0,
+    encircledLabel: p.encircledLabel || null,
     inSafezone: p.inSafezone,
     chatHype: p.chatHype,
     chat_platform: p.chat_platform,
@@ -169,24 +508,55 @@ function sendPrivateFactionCode(socket, player) {
 }
 
 function broadcastWorldMeta() {
-  io.emit('metaUpdate', {
-    map: { id: sim.map.id, name: sim.map.name, W: sim.W, H: sim.H },
+  const now = Date.now();
+  const { crownFactionId } = computeCrownAndUnderdogs();
+  const campaign = getCampaignSummary(now, crownFactionId);
+  const standings = buildStandings(null, crownFactionId);
+  const rawPlayers = store.state.players.map(publicPlayerSummary);
+  const playersById = new Map(store.state.players.map((p) => [p.id, p]));
+
+  const baseMeta = {
+    map: {
+      id: sim.map.id,
+      name: sim.map.name,
+      W: sim.W,
+      H: sim.H,
+      regions: sim.map.regions || []
+    },
     mapPresets: listMapPresets(),
     pacing: CONFIG.PACING,
     pacingPresets: Object.values(PACING_PRESETS).map((p) => ({ id: p.id, name: p.name })),
+    campaign,
+    frontier: campaign.frontier,
+    crownFactionId,
+    standings,
     factions: publicFactionsMap(),
-    players: store.state.players.map(publicPlayerSummary),
     genealogy: store.state.genealogy,
+    recentDrops: store.state.recentDrops,
     items: ITEMS,
     prizePool: store.state.prizePool,
+    towerCosts: CONFIG.TOWER_COSTS,
+    structureCaps: CONFIG.STRUCTURE_CAPS,
     proposal: diplomacy.getPublicProposal(),
+    pacts: diplomacy.getPublicPacts(),
     chatLinks: chatFuel.getStatusSummary()
-  });
+  };
 
-  // Push updated invite code privately to each logged-in player's socket
+  // Per-bucket fog-of-war filtering so jammed enemy streamer coordinates never leak in metaUpdate!
+  const filteredByBucket = new Map();
+  for (const [, sock] of io.sockets.sockets) {
+    const viewerFacId = getViewerFactionId(sock, playersById);
+    let playersForBucket = filteredByBucket.get(viewerFacId);
+    if (!playersForBucket) {
+      playersForBucket = filterPlayersForViewer(rawPlayers, viewerFacId, now);
+      filteredByBucket.set(viewerFacId, playersForBucket);
+    }
+    sock.emit('metaUpdate', { ...baseMeta, players: playersForBucket });
+  }
+
   for (const [sockId, playerId] of onlinePlayers.entries()) {
     const s = io.sockets.sockets.get(sockId);
-    const p = store.state.players.find((pl) => pl.id === playerId);
+    const p = playersById.get(playerId);
     if (s && p) sendPrivateFactionCode(s, p);
   }
 }
@@ -234,7 +604,8 @@ app.get('/auth/kick/callback', async (req, res) => {
         code: String(code),
         redirect_uri: process.env.KICK_REDIRECT_URI,
         code_verifier: saved.verifier
-      })
+      }),
+      signal: AbortSignal.timeout(10_000)
     });
     const tokenData = await tokenRes.json();
     if (!tokenData.access_token) {
@@ -246,7 +617,8 @@ app.get('/auth/kick/callback', async (req, res) => {
       headers: {
         Authorization: `Bearer ${tokenData.access_token}`,
         Accept: 'application/json'
-      }
+      },
+      signal: AbortSignal.timeout(10_000)
     });
     const userJson = await userRes.json();
     const user = Array.isArray(userJson?.data) ? userJson.data[0] : userJson?.data || userJson;
@@ -270,7 +642,20 @@ app.get('/auth/kick/callback', async (req, res) => {
 app.get('/auth/logout', (req, res) => req.session.destroy(() => res.redirect('/')));
 
 // --- Pages & APIs ---
-app.get('/health', (req, res) => res.json({ ok: true, map: sim.map.id, players: store.state.players.length }));
+app.get('/health', (req, res) => {
+  const { crownFactionId } = computeCrownAndUnderdogs();
+  res.json({
+    ok: true,
+    map: sim.map.id,
+    pacing: CONFIG.PACING,
+    day: getCampaignDay(),
+    frontierStage: sim.frontierStage,
+    players: store.state.players.length,
+    liveStreamers: store.state.players.filter((p) => p.role === 'streamer' && (p.presence === 'live' || p.is_bot)).length,
+    crownFactionId
+  });
+});
+
 app.get('/shop', (req, res) => res.sendFile(path.join(__dirname, 'public', 'shop.html')));
 app.get('/overlay/:handle', (req, res) => res.sendFile(path.join(__dirname, 'public', 'overlay.html')));
 app.get('/irl/:handle', (req, res) => res.sendFile(path.join(__dirname, 'public', 'irl.html')));
@@ -280,140 +665,439 @@ app.get('/api/maps', (req, res) => {
   res.json({ active: sim.map.id, presets: listMapPresets() });
 });
 
-app.get('/api/timelapse', (req, res) => {
-  res.json({
-    mapName: sim.map.name,
-    W: sim.W,
-    H: sim.H,
-    land: Array.from(sim.land),
-    terrain: Array.from(sim.terrain),
-    frames: timelapse.readSnapshots()
-  });
+app.get('/api/timelapse', async (req, res, next) => {
+  try {
+    const maxFrames = Number(req.query.maxFrames) || 600;
+    const range = String(req.query.range || 'all');
+    const frames = await timelapse.readSnapshots({ maxFrames, range });
+    res.json({
+      mapName: sim.map.name,
+      W: sim.W,
+      H: sim.H,
+      land: Array.from(sim.land),
+      terrain: Array.from(sim.terrain),
+      frames
+    });
+  } catch (err) {
+    next(err);
+  }
 });
 
 // Universal webhook for external chat bridges (YouTube, TikTok, Facebook, Instagram, Trovo, custom bots)
 app.post('/api/chat-ingest', (req, res) => {
-  const secret = process.env.CHAT_INGEST_SECRET;
-  if (secret && req.headers['x-netwar-secret'] !== secret) {
-    return res.status(401).json({ ok: false, reason: 'Invalid secret' });
+  const now = Date.now();
+  const ip =
+    (typeof req.headers['x-forwarded-for'] === 'string' && req.headers['x-forwarded-for'].split(',')[0].trim()) ||
+    req.ip ||
+    'unknown';
+  let bucket = chatIngestRate.get(ip);
+  if (!bucket || now >= bucket.resetAt) {
+    bucket = { count: 0, resetAt: now + 10_000 };
+    chatIngestRate.set(ip, bucket);
   }
-  const { handle, platform = 'external', userId, username = 'Viewer', text = '' } = req.body || {};
+  bucket.count++;
+  if (bucket.count > 60) {
+    return res.status(429).json({ ok: false, reason: 'Rate limit exceeded (max 60 req/10s)' });
+  }
+
+  const secret = process.env.CHAT_INGEST_SECRET;
+  if (!secret) {
+    if (isProd) {
+      return res.status(503).json({ ok: false, reason: 'Chat ingest secret not configured' });
+    }
+  } else {
+    const provided = String(req.headers['x-netwar-secret'] ?? '');
+    const a = Buffer.from(provided, 'utf8');
+    const b = Buffer.from(secret, 'utf8');
+    if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) {
+      return res.status(401).json({ ok: false, reason: 'Invalid secret' });
+    }
+  }
+
+  const body = req.body && typeof req.body === 'object' ? req.body : {};
+  const { handle, platform = 'external', userId, username = 'Viewer', text = '' } = body;
   const player = store.state.players.find(
-    (p) => p.handle.toLowerCase() === String(handle || '').toLowerCase()
+    (p) => p.handle.toLowerCase() === String(handle ?? '').toLowerCase()
   );
   if (!player) return res.status(404).json({ ok: false, reason: 'Streamer not found' });
 
-  const result = chatFuel.ingestMessage(player.id, { platform, userId, username, text });
+  const result = chatFuel.ingestMessage(player.id, {
+    platform: sanitizeText(platform, 16) || 'external',
+    userId: userId != null ? String(userId).slice(0, 64) : undefined,
+    username: sanitizeText(username, 24) || 'Viewer',
+    text: sanitizeText(text, 120)
+  });
   res.json({ ok: true, ...result });
 });
 
+// Final Express error handler
+app.use((err, req, res, _next) => {
+  console.error('[Express]', err?.message || err);
+  if (res.headersSent) return;
+  const status = Number(err?.status || err?.statusCode) || 500;
+  res.status(status).json({
+    ok: false,
+    reason: status === 413 ? 'Payload too large' : 'Internal server error'
+  });
+});
+
 // --- Simulation Tick Loop (2.5 Hz) ---
-setInterval(() => {
-  const now = Date.now();
-  chatFuel.decayHype(now);
+function startSimulationLoop() {
+  setInterval(() => {
+    const now = Date.now();
+    chatFuel.decayHype(now);
 
-  if (!paused) {
-    const { zone, phaseChanged } = safezone.step(now);
-    if (phaseChanged) {
-      const msg =
-        zone.phase === 'CLOSING'
-          ? `⚠️ Safezone over ${zone.hubName} is CLOSING — move in!`
-          : zone.phase === 'SHOWDOWN'
-            ? `🔥 SHOWDOWN over ${zone.hubName}! Sanctuary shield dropped — 1.5x Goo & Bonus War Chest inside!`
-            : `🛡️ New Sanctuary Safezone opened over ${zone.hubName}! (Bank stolen flags here)`;
-      io.emit('toast', { message: msg, x: zone.x, y: zone.y, zoom: 5.2, sfx: 'safezone' });
-    }
+    const { crownFactionId, underdogGooMults, underdogScoreMults } = computeCrownAndUnderdogs();
+    const day = getCampaignDay(now);
+    const act = getCampaignAct(day);
 
-    stepMovement(sim, store.state, zone, (p) => {
-      store.updatePlayerPos(p.id, Math.round(p.x), Math.round(p.y)).catch(() => {});
-    });
-
-    combat.step(sim, store.state, safezone, {
-      onEvent: (ev) => {
-        io.emit('combatEvent', ev);
-        if (ev.message) {
-          const sfx =
-            ev.type === 'CLASH_START'
-              ? 'clash'
-              : ev.type === 'CLASH_WIN'
-                ? 'flag'
-                : undefined;
-          io.emit('toast', {
-            message: ev.message,
-            x: ev.x,
-            y: ev.y,
-            zoom: ev.zoom || 6.4,
-            sfx
-          });
+    if (!paused) {
+      // Auto-rest idle streamers (every 10 ticks = 4s) & prevent offline flag hoarding
+      if (tickCount % 10 === 0) {
+        let presenceChanged = false;
+        for (const p of store.state.players) {
+          if (p.role !== 'streamer' || p.is_bot) continue;
+          if (
+            p.presence === 'live' &&
+            p.manualPresence !== 'live' &&
+            now > (p.liveUntil || 0) &&
+            !combat.getActiveClashForPlayer(p.id)
+          ) {
+            p.presence = 'resting';
+            p.targetX = null;
+            p.targetY = null;
+            presenceChanged = true;
+            if (returnStolenFlagsOnRest(p)) {
+              io.emit('toast', `🌙 ${p.handle} went Offline — unbanked stolen flags returned to their owners.`);
+            }
+          }
         }
-        if (ev.type === 'CLASH_WIN') {
-          store.logEvent('CLASH', ev.message).catch(() => {});
+        if (presenceChanged) broadcastWorldMeta();
+      }
+
+      // Check Frontier expansion every 50 ticks (~20s)
+      if (tickCount > 0 && tickCount % 50 === 0) {
+        if (evaluateFrontierExpansion(true)) broadcastWorldMeta();
+      }
+
+      const { zone, phaseChanged } = safezone.step(now);
+      if (phaseChanged) {
+        const msg =
+          zone.phase === 'CLOSING'
+            ? `⚠️ Hotzone over ${zone.hubName} is CLOSING — move in!`
+            : zone.phase === 'SHOWDOWN'
+              ? `🔥 SHOWDOWN over ${zone.hubName}! Shield dropped — 1.5x Goo & War Score inside!`
+              : `🛡️ Sanctuary opened over ${zone.hubName}! (Bank stolen flags here)`;
+        io.emit('toast', { message: msg, x: zone.x, y: zone.y, zoom: 5.4, sfx: 'safezone' });
+        if (zone.phase === 'SHOWDOWN') {
+          io.emit('mapEffect', { type: 'showdown', x: zone.x, y: zone.y, radius: zone.radius });
+        }
+      }
+
+      const arePactAllies = (fa, fb) => diplomacy.arePactAllies(fa, fb, now);
+      diplomacy.prunePacts(now);
+      ew.step(now);
+
+      stepMovement(
+        sim,
+        store.state,
+        zone,
+        (p) => {
+          store.updatePlayerPos(p.id, Number(p.x.toFixed(4)), Number(p.y.toFixed(4))).catch(() => {});
+        },
+        { arePactAllies }
+      );
+
+      // Rebuild Resting Home Shields BEFORE troopers step so shields are never 1 tick stale
+      sim.rebuildHomeShields(store.state);
+
+      troopers.step(tickCount, now, {
+        structures: store.state.structures,
+        arePactAllies,
+        onDespawn: (sockId) => {
+          io.sockets.sockets.get(sockId)?.emit('trooperLeft', { reason: 'Idle timeout (3 min) — click Join Swarm to jump back in!' });
+        }
+      });
+
+      crates.step(store.state, {
+        now,
+        onSpawn: (crate) => {
+          const msg = `📦 CARE PACKAGE DROPPED! Secure the zone around it (75% turf, no conflict) to claim +$${crate.credits} & Turbo!`;
+          io.emit('toast', { message: msg, x: crate.x, y: crate.y, zoom: 5.8, sfx: 'safezone' });
+          io.emit('mapEffect', { type: 'rebel_drop', x: crate.x, y: crate.y, radius: 6, color: '#fbbf24' });
+        },
+        onBlocked: (crate, player, info) => {
+          const key = `${player.id}:${crate.id}`;
+          if (now - (crateBlockedNoticeAt.get(key) || 0) < 6000) return;
+          crateBlockedNoticeAt.set(key, now);
+          const msg =
+            info.reason === 'rival_nearby'
+              ? `⚔️ Crate contested! Drive rival streamers out of the drop zone to claim!`
+              : info.reason === 'enemy_goo'
+                ? `⚔️ Crate in conflict! Clear enemy goo around the drop zone to claim!`
+                : `🌊 Hold more turf around the Crate to claim (${info.controlPct}% / ${info.neededPct}% owned)!`;
+          for (const [sockId, pId] of onlinePlayers.entries()) {
+            if (pId === player.id) {
+              io.sockets.sockets.get(sockId)?.emit('toast', msg);
+            }
+          }
+        },
+        onClaim: async (crate, claimer) => {
+          const fac = store.state.factions[claimer.faction_id];
+          const pts = Math.round(crate.score * act.mult);
+          await store.addWarScore(claimer.faction_id, pts, crate.credits);
+          sim.applySurge(crate.x, crate.y, claimer.faction_id, 5, 11);
+          applySpeedModifier(claimer, 2.0, 25_000, { cleanseEmp: true });
+          const msg = `📦 ${claimer.handle} (${fac?.name || 'Faction'}) CLAIMED the Care Package! (+$${crate.credits} Chest, Goo Surge & Turbo!)`;
+          await store.logEvent('CRATE', msg);
+          io.emit('toast', { message: msg, x: crate.x, y: crate.y, zoom: 6.2, sfx: 'flag' });
+          io.emit('mapEffect', { type: 'boost', x: crate.x, y: crate.y, radius: 7, color: fac?.color || '#fbbf24' });
+          io.emit('overlayAlert', {
+            kind: 'flag',
+            targetHandle: claimer.handle,
+            factionId: claimer.faction_id,
+            message: msg,
+            color: '#fbbf24'
+          });
           broadcastWorldMeta();
         }
-      },
-      onBankFlag: async (player, banked, credits) => {
-        await store.addFlagCaptureStat(player.faction_id, credits);
-        const msg = `🏆 ${player.handle} BANKED ${banked.length} stolen flag(s) in the Safezone! (+$${credits} War Chest)`;
-        await store.logEvent('FLAG_BANK', msg);
-        io.emit('toast', { message: msg, x: player.x, y: player.y, zoom: 6.2, sfx: 'flag' });
-        io.emit('overlayAlert', {
-          targetHandle: player.handle,
-          factionId: player.faction_id,
-          message: msg,
-          color: '#fbbf24'
-        });
-        broadcastWorldMeta();
-      }
-    });
+      });
 
-    sim.step(store.state, {
-      safezone: zone,
-      externalMultipliers,
-      onMeshFlip: (structure, newFacId) => {
-        store.updateStructureFaction(structure.id, newFacId).catch(() => {});
-      }
-    });
+      combat.step(sim, store.state, safezone, {
+        crownFactionId,
+        troopers,
+        arePactAllies,
+        onEvent: (ev) => {
+          io.emit('combatEvent', ev);
+          if (ev.message) {
+            const sfx =
+              ev.type === 'CLASH_START'
+                ? 'clash'
+                : ev.type === 'CLASH_WIN'
+                  ? 'flag'
+                  : undefined;
+            io.emit('toast', {
+              message: ev.message,
+              x: ev.x,
+              y: ev.y,
+              zoom: ev.zoom || 6.4,
+              sfx
+            });
+          }
+          if (ev.type === 'CLASH_WIN') {
+            const basePts = CONFIG.CLASH_WIN_SCORE * (ev.beatCrown ? CONFIG.CROWN_BOUNTY_MULT : 1);
+            const scoreAward = Math.round(basePts * act.mult);
+            const bountyCredits = ev.beatCrown ? 75 : 0;
+            store.addWarScore(ev.winnerFactionId, scoreAward, bountyCredits).catch(() => {});
+            store.logEvent('CLASH', `${ev.message} (+${scoreAward} War Score)`).catch(() => {});
+            io.emit('overlayAlert', {
+              kind: 'flag',
+              targetHandle: ev.winnerHandle,
+              factionId: ev.winnerFactionId,
+              message: `${ev.message} (+${scoreAward} PTS)`,
+              color: '#fbbf24'
+            });
+            if (ev.loserFactionId != null) {
+              const hijackMins = Math.round((CONFIG.FLAG_HIJACK_MS || 600_000) / 60_000);
+              io.emit('overlayAlert', {
+                kind: 'sabotage',
+                targetHandle: ev.loserHandle,
+                factionId: ev.loserFactionId,
+                message: `🚩 FLAG STOLEN! ${ev.winnerHandle || 'Rival'} defeated ${ev.loserHandle || 'ally'} & hijacked their goo for ${hijackMins}m!`,
+                color: '#ff2a6d'
+              });
+            }
+            recordEventTimelapse('CLASH', ev.message);
+            broadcastWorldMeta();
+          }
+        },
+        onBankFlag: async (player, banked, credits, info = {}) => {
+          const scoreAward = Math.round((info.baseScore || CONFIG.FLAG_BANK_SCORE) * act.mult);
+          await store.addFlagCaptureStat(player.faction_id, credits, scoreAward);
+          const crownTxt = info.crownBonusCount ? ' 👑 CROWN BOUNTY!' : '';
+          const msg = `🏆 ${player.handle} BANKED ${banked.length} flag(s) at ${info.bankedAt || 'Sanctuary'}! (+${scoreAward} PTS, +$${credits})${crownTxt}`;
+          await store.logEvent('FLAG_BANK', msg);
+          io.emit('toast', { message: msg, x: player.x, y: player.y, zoom: 6.2, sfx: 'flag' });
+          io.emit('overlayAlert', {
+            kind: 'flag',
+            targetHandle: player.handle,
+            factionId: player.faction_id,
+            message: msg,
+            color: '#fbbf24'
+          });
+          recordEventTimelapse('FLAG_BANK', msg);
+          broadcastWorldMeta();
+        }
+      });
 
-    if (tickCount % 5 === 0) {
-      for (const p of store.state.players) {
-        if (p.role === 'streamer' && p.inSafezone && zone.phase === 'SHOWDOWN') {
-          const fac = store.state.factions[p.faction_id];
-          if (fac) {
-            fac.domination_score = Number(((fac.domination_score || 0) + 1.5).toFixed(1));
-            fac.war_chest = (fac.war_chest || 0) + 4;
+      sim.step(store.state, {
+        safezone: zone,
+        externalMultipliers,
+        underdogGooMults,
+        arePactAllies,
+        onMeshFlip: (structure, newFacId) => {
+          store.updateStructureFaction(structure.id, newFacId).catch(() => {});
+          const facName = store.state.factions[newFacId]?.name || `Faction #${newFacId}`;
+          io.emit('toast', {
+            message: `📡 Outpost captured by ${facName}!`,
+            x: structure.x,
+            y: structure.y,
+            zoom: 6.2,
+            sfx: 'boost'
+          });
+        },
+        onStructureDestroyed: (s) => {
+          store.removeStructureById(s.id).catch(() => {});
+          if (s.type !== 'shield_dome') {
+            io.emit('mapEffect', { type: 'blast', x: s.x, y: s.y, radius: 4 });
+            io.emit('toast', {
+              message: `💥 ${s.type.toUpperCase()} overrun & destroyed!`,
+              x: s.x,
+              y: s.y,
+              zoom: 6.2,
+              sfx: 'boom'
+            });
+          }
+          broadcastWorldMeta();
+        },
+        onHubFlip: (hub, prevOwner, newOwner) => {
+          const fac = store.state.factions[newOwner];
+          if (!fac) return;
+          let bonusTxt = '';
+          if (prevOwner && prevOwner === crownFactionId) {
+            const cd = hubBountyCooldowns.get(hub.id) || 0;
+            if (now >= cd) {
+              hubBountyCooldowns.set(hub.id, now + 30 * 60_000);
+              const pts = Math.round(40 * act.mult);
+              store.addWarScore(newOwner, pts, 60).catch(() => {});
+              bonusTxt = ` 👑 (+${pts} PTS, +$60 Bounty)`;
+            }
+          }
+          const msg = `🏙️ ${fac.name} captured ${hub.name}!${bonusTxt}`;
+          store.logEvent('HUB', msg).catch(() => {});
+          io.emit('toast', { message: msg, x: hub.x, y: hub.y, zoom: 5.8, sfx: 'flag' });
+          recordEventTimelapse('HUB', msg);
+        }
+      });
+
+      // Every 25 ticks (10 seconds): 30-Day War Score & Passive War Chest Accrual
+      if (tickCount > 0 && tickCount % 25 === 0) {
+        const dtMin = (CONFIG.TICK_MS * 25) / 60_000;
+        const counts = sim.getFactionCellCounts();
+        const totalPlayable = Math.max(1, sim.playableLandCells);
+        const unlockedHubs = sim.getUnlockedHubs();
+
+        for (const fac of Object.values(store.state.factions)) {
+          const streamers = store.state.players.filter(
+            (p) => p.faction_id === fac.id && p.role === 'streamer' && p.x != null
+          );
+          const liveCount = streamers.filter((p) => p.presence === 'live' || p.is_bot).length;
+          const cells = counts[fac.id] || 0;
+          if (cells === 0 && liveCount === 0) continue;
+
+          const share = cells / totalPlayable;
+          const ownedHubs = unlockedHubs.filter((h) => h.ownerFactionId === fac.id).length;
+          const liveInShowdown =
+            zone.phase === 'SHOWDOWN'
+              ? streamers.filter((p) => (p.presence === 'live' || p.is_bot) && p.inSafezone).length
+              : 0;
+
+          // Active factions earn 1.0x passive score; fully sleeping factions earn 0.35x
+          const activityMult = liveCount > 0 ? 1.0 : 0.35;
+          const underdogMult = underdogScoreMults[fac.id] || 1.0;
+
+          const turfPts = 10 * Math.sqrt(share) * act.mult * activityMult * underdogMult * dtMin;
+          const hubPts = 2.0 * ownedHubs * act.mult * activityMult * dtMin;
+          const showdownPts = 12.0 * liveInShowdown * act.mult * dtMin;
+
+          fac.war_score = Number(((fac.war_score || 0) + turfPts + hubPts + showdownPts).toFixed(1));
+          fac.domination_score = Number(((fac.domination_score || 0) + showdownPts).toFixed(1));
+
+          // Anti-bankruptcy War Chest trickle while LIVE (+ Showdown bonus)
+          if (liveCount > 0) {
+            const passiveChest = (5 + ownedHubs * 3 + liveInShowdown * 24) * dtMin;
+            fac.war_chest = Math.round((fac.war_chest || 0) + passiveChest);
           }
         }
       }
+
+      // Full 30-day checkpoint flush & periodic memory pruning every 60s (150 ticks)
+      if (tickCount > 0 && tickCount % 150 === 0) {
+        for (const [k, exp] of targetItemCooldowns.entries()) {
+          if (now >= exp) targetItemCooldowns.delete(k);
+        }
+        for (const [k, exp] of hubBountyCooldowns.entries()) {
+          if (now >= exp) hubBountyCooldowns.delete(k);
+        }
+        for (const [k, ts] of crateBlockedNoticeAt.entries()) {
+          if (now - ts >= 60_000) crateBlockedNoticeAt.delete(k);
+        }
+        for (const [ip, b] of chatIngestRate.entries()) {
+          if (now >= b.resetAt) chatIngestRate.delete(ip);
+        }
+        for (const [ip, ts] of loginIpLastAt.entries()) {
+          if (now - ts >= 60_000) loginIpLastAt.delete(ip);
+        }
+        if (sessionBetaCredits.size > 10_000) {
+          let drop = sessionBetaCredits.size - 8_000;
+          for (const k of sessionBetaCredits.keys()) {
+            sessionBetaCredits.delete(k);
+            if (--drop <= 0) break;
+          }
+        }
+        store
+          .flushCheckpoint(sim, safezone, diplomacy)
+          .catch((err) => console.error('Checkpoint error:', err.message));
+      }
+
+      tickCount++;
     }
 
-    // Long-term persistence: checkpoint live goo grid every ~20s (50 ticks)
-    if (tickCount > 0 && tickCount % 50 === 0) {
-      store.saveSimSnapshot(sim.exportSnapshot()).catch(() => {});
-    }
-
-    tickCount++;
-  }
-
-  const sparse = sim.getSparseTriples();
-  const sparseBuf = Buffer.from(sparse.buffer, sparse.byteOffset, sparse.byteLength);
-
-  // Check territory win condition
-  if (!paused && !roundEnding && sparse.length > 0) {
+    const sparse = sim.getSparseTriples();
+    const sparseBuf = Buffer.from(sparse.buffer, sparse.byteOffset, sparse.byteLength);
     const counts = sim.getFactionCellCounts();
-    for (const [fId, cnt] of Object.entries(counts)) {
-      const ratio = cnt / sim.map.totalLandCells;
-      if (ratio >= CONFIG.WIN_THRESHOLD && store.state.factions[fId]) {
+    const standings = buildStandings(counts, crownFactionId);
+
+    // Win Condition Check:
+    // - In `campaign` pacing: 30-Day Season Clock crowns #1 War Score at endsAt!
+    // - In `blitz` pacing: fast 60% unlocked-turf knockout for demos/testing!
+    if (!paused && !roundEnding) {
+      const c = store.state.campaign;
+      const endsAt = (c.startedAt || now) + (c.durationDays || 30) * 86_400_000;
+      let winner = null;
+      let winSummary = '';
+
+      if (CONFIG.PACING === 'campaign' && now >= endsAt && standings.length > 0) {
+        winner = store.state.factions[standings[0].id];
+        winSummary = `Finished 30-Day Season #1 with ${standings[0].warScore} War Score (${standings[0].turfPct}% turf)!`;
+      } else if (CONFIG.PACING === 'blitz' && sparse.length > 0) {
+        for (const [fId, cnt] of Object.entries(counts)) {
+          const ratio = cnt / Math.max(1, sim.playableLandCells);
+          if (ratio >= CONFIG.WIN_THRESHOLD && store.state.factions[fId]) {
+            winner = store.state.factions[fId];
+            winSummary = `Conquered ${(ratio * 100).toFixed(1)}% of the active frontier!`;
+            break;
+          }
+        }
+      }
+
+      if (winner) {
         roundEnding = true;
-        const winner = store.state.factions[fId];
-        const pct = (ratio * 100).toFixed(1);
-        store.logEvent('WIN', `VICTORY: ${winner.name} conquered ${pct}% of ${sim.map.name}!`).catch(() => {});
-        io.emit('roundWon', { winner, pct, mapName: sim.map.name, resetInSec: CONFIG.ROUND_RESET_SEC });
+        store.logEvent('WIN', `👑 VICTORY: ${winner.name} — ${winSummary}`).catch(() => {});
+        recordEventTimelapse('WIN', `${winner.name} WON THE SEASON!`);
+        io.emit('roundWon', {
+          winner,
+          summary: winSummary,
+          mapName: sim.map.name,
+          resetInSec: CONFIG.ROUND_RESET_SEC
+        });
 
         setTimeout(async () => {
           try {
             sim.clearMap();
-            combat.reset();
-            await store.resetRound({ keepPlayers: true });
+            clearAllTransientSystems();
+            await store.resetRound({ keepPlayers: true, resetCampaign: true });
+            sim.setFrontierStage(0);
             timelapse.clearSnapshots();
             safezone.spawnNext(Date.now());
             roundEnding = false;
@@ -424,32 +1108,77 @@ setInterval(() => {
             roundEnding = false;
           }
         }, CONFIG.ROUND_RESET_SEC * 1000);
-        break;
       }
     }
-  }
 
-  if (!paused && tickCount % 25 === 0) {
-    timelapse.recordSnapshot(store.state, sparse);
-  }
+    // Pacing-aware timelapse recording (10s in blitz, 10 min in 30-day campaign)
+    if (!paused && tickCount > 0 && tickCount % CONFIG.TIMELAPSE_INTERVAL_TICKS === 0) {
+      timelapse.recordSnapshot(store.state, sparse, {
+        W: sim.W,
+        H: sim.H,
+        mapId: sim.map.id,
+        day,
+        totalDays: store.state.campaign.durationDays,
+        frontier: sim.getFrontierPublic(),
+        standings
+      });
+    }
 
-  io.emit('tick', {
-    sparse: sparseBuf,
-    structures: store.state.structures,
-    hubs: sim.hubs,
-    safezone: safezone.getPublic(),
-    links: combat.links,
-    clashes: combat.getPublicClashes(),
-    streamers: store.state.players
+    const baseTick = {
+      sparse: sparseBuf,
+      structures: store.state.structures,
+      hubs: sim.hubs,
+      crates: crates.getPublic(),
+      jammers: ew.getPublicJammers(),
+      safezone: safezone.getPublic(),
+      links: combat.links,
+      clashes: combat.getPublicClashes(),
+      standings,
+      campaign: getCampaignSummary(now, crownFactionId)
+    };
+    const playersById = new Map(store.state.players.map((p) => [p.id, p]));
+    const rawStreamers = store.state.players
       .filter((p) => p.role === 'streamer' && p.x != null)
-      .map(publicPlayerSummary)
-  });
-}, CONFIG.TICK_MS);
+      .map(publicPlayerSummary);
+
+    // Server-authoritative Information Warfare filtering cached ONCE per distinct viewerFacId bucket!
+    // Spectators & Admin God Mode (`viewerFacId == null`) see the FULL show (ghostly Dark sleepers, Jammer zones, Ghost Decoys);
+    // Deployed faction members NEVER receive undetected Dark enemy sleepers or jammed enemy units!
+    const bucketCache = new Map();
+    for (const [, sock] of io.sockets.sockets) {
+      const viewerFacId = getViewerFactionId(sock, playersById);
+      let bucket = bucketCache.get(viewerFacId);
+      if (!bucket) {
+        const visibleStreamers =
+          viewerFacId == null
+            ? rawStreamers
+            : rawStreamers.filter(
+                (s) => !ew.isJammedForViewer(s.x, s.y, s.faction_id, viewerFacId, now)
+              );
+        const decoys = ew.getDecoysForViewer(viewerFacId);
+        const visibleTroopers = troopers.getPublicForViewer(viewerFacId, ew, now);
+        bucket = {
+          streamers: decoys.length ? [...visibleStreamers, ...decoys] : visibleStreamers,
+          troopers: visibleTroopers
+        };
+        bucketCache.set(viewerFacId, bucket);
+      }
+
+      sock.emit('tick', {
+        ...baseTick,
+        streamers: bucket.streamers,
+        troopers: bucket.troopers
+      });
+    }
+  }, CONFIG.TICK_MS);
+}
 
 // --- Socket.IO Connection Handlers ---
 io.on('connection', (socket) => {
   const kickUser = socket.request.session?.kickUser || null;
   const isAdmin = isSocketAdmin(socket);
+  const isOverlaySocket = socket.handshake.query?.role === 'overlay';
+  socket.data.adminGodMode = false;
   const lastAction = new Map();
 
   function rateLimit(key, ms) {
@@ -459,7 +1188,26 @@ io.on('connection', (socket) => {
     return false;
   }
 
+  function safeOn(eventName, handler) {
+    socket.on(eventName, async (payload, ack) => {
+      try {
+        const p = payload && typeof payload === 'object' ? payload : {};
+        await handler(p, typeof ack === 'function' ? ack : null);
+      } catch (err) {
+        console.error('[Socket]', eventName, err);
+      }
+    });
+  }
+
   function sendInitPayload(targetSocket) {
+    const now = Date.now();
+    const { crownFactionId } = computeCrownAndUnderdogs();
+    const campaign = getCampaignSummary(now, crownFactionId);
+    const viewerFacId = getViewerFactionId(targetSocket);
+    const rawPlayers = store.state.players.map(publicPlayerSummary);
+    const visiblePlayers = filterPlayersForViewer(rawPlayers, viewerFacId, now);
+    const visibleTroopers = troopers.getPublicForViewer(viewerFacId, ew, now);
+
     targetSocket.emit('init', {
       map: {
         id: sim.map.id,
@@ -468,303 +1216,532 @@ io.on('connection', (socket) => {
         H: sim.H,
         bounds: sim.map.bounds,
         defaultView: sim.map.defaultView,
-        totalLandCells: sim.map.totalLandCells
+        regions: sim.map.regions || [],
+        totalLandCells: sim.map.totalLandCells,
+        playableLandCells: sim.playableLandCells
       },
       mapPresets: listMapPresets(),
       pacing: CONFIG.PACING,
       pacingPresets: Object.values(PACING_PRESETS).map((p) => ({ id: p.id, name: p.name })),
+      campaign,
+      frontier: campaign.frontier,
+      crownFactionId,
+      standings: buildStandings(null, crownFactionId),
       W: sim.W,
       H: sim.H,
-      totalLandCells: sim.map.totalLandCells,
+      totalLandCells: sim.playableLandCells,
       hubs: sim.hubs,
+      crates: crates.getPublic(),
+      jammers: ew.getPublicJammers(),
+      troopers: visibleTroopers,
       safezone: safezone.getPublic(),
       clashes: combat.getPublicClashes(),
       factions: publicFactionsMap(),
-      players: store.state.players.map(publicPlayerSummary),
+      players: visiblePlayers,
       genealogy: store.state.genealogy,
+      recentDrops: store.state.recentDrops,
       structures: store.state.structures,
       items: ITEMS,
       prizePool: store.state.prizePool,
+      betaCredits: getSessionBetaCredits(targetSocket),
       towerCosts: CONFIG.TOWER_COSTS,
+      structureCaps: CONFIG.STRUCTURE_CAPS,
       kickUser,
       kickConfigured: Boolean(process.env.KICK_CLIENT_ID && process.env.KICK_REDIRECT_URI),
-      isAdmin,
+      isAdmin: isSocketAdmin(targetSocket),
+      adminGodMode: Boolean(targetSocket.data?.adminGodMode),
       paused,
       proposal: diplomacy.getPublicProposal(),
+      pacts: diplomacy.getPublicPacts(),
       chatLinks: chatFuel.getStatusSummary()
     });
   }
 
-  sendInitPayload(socket);
-
-  // Auto-restore Kick-authenticated player session
-  if (kickUser) {
-    const existing = store.state.players.find((p) => p.kick_id === kickUser.id);
-    if (existing) {
-      onlinePlayers.set(socket.id, existing.id);
-      socket.emit('loggedIn', publicPlayerSummary(existing));
-      sendPrivateFactionCode(socket, existing);
-    }
-  } else if (socket.request.session?.guestPlayerId) {
-    const existing = store.state.players.find((p) => p.id === socket.request.session.guestPlayerId);
-    if (existing) {
-      onlinePlayers.set(socket.id, existing.id);
-      socket.emit('loggedIn', publicPlayerSummary(existing));
-      sendPrivateFactionCode(socket, existing);
+  // Auto-restore Kick or Guest session BEFORE sendInitPayload (skip for overlay sockets!)
+  let restoredPlayer = null;
+  if (!isOverlaySocket) {
+    if (kickUser) {
+      const existing = store.state.players.find((p) => p.kick_id === kickUser.id);
+      if (existing) {
+        onlinePlayers.set(socket.id, existing.id);
+        restoredPlayer = existing;
+      }
+    } else if (socket.request.session?.guestPlayerId) {
+      const existing = store.state.players.find((p) => p.id === socket.request.session.guestPlayerId);
+      if (existing) {
+        onlinePlayers.set(socket.id, existing.id);
+        restoredPlayer = existing;
+      }
     }
   }
 
-  socket.on('login', async ({ handle, role, factionId, newFactionName, modInviteCode }) => {
-    try {
-      const sessionKick = socket.request.session?.kickUser || null;
-      const clean = String(handle || sessionKick?.username || '').trim().slice(0, 24);
-      if (!clean) return;
+  sendInitPayload(socket);
 
-      let player = null;
-      if (sessionKick) {
-        player = store.state.players.find((p) => p.kick_id === sessionKick.id);
-      } else if (socket.request.session?.guestPlayerId) {
-        player = store.state.players.find((p) => p.id === socket.request.session.guestPlayerId);
-      }
+  if (restoredPlayer) {
+    socket.emit('loggedIn', publicPlayerSummary(restoredPlayer));
+    sendPrivateFactionCode(socket, restoredPlayer);
+  }
 
-      if (!player) {
-        const handleMatch = store.state.players.find(
-          (p) => p.handle.toLowerCase() === clean.toLowerCase()
-        );
-        if (handleMatch) {
-          if (sessionKick && !handleMatch.kick_id) {
-            handleMatch.kick_id = sessionKick.id;
-            player = handleMatch;
-          } else if (isAdmin) {
-            player = handleMatch;
-          } else {
-            return socket.emit('toast', 'Handle already taken — pick another handle or log in with Kick.');
-          }
-        }
-      }
-
-      if (!player) {
-        let targetFacId =
-          factionId === 'auto' || !factionId ? pickBalancedFactionId() : Number(factionId);
-        if (!store.state.factions[targetFacId]) targetFacId = pickBalancedFactionId();
-
-        const cleanRole = role === 'mod' ? 'mod' : 'streamer';
-        const creatingNewFaction = Boolean(newFactionName && String(newFactionName).trim());
-
-        // Anti-troll Mod gate: joining an existing faction as a Mod requires its Mod Invite Code (unless Admin)
-        if (cleanRole === 'mod' && !creatingNewFaction && !isAdmin) {
-          if (!store.verifyModInviteCode(targetFacId, modInviteCode)) {
-            return socket.emit(
-              'toast',
-              `Invalid Mod Invite Code for ${store.state.factions[targetFacId]?.name}. Ask your faction streamer for the 6-char code!`
-            );
-          }
-        }
-
-        if (creatingNewFaction) {
-          const newFac = await store.createFaction(
-            String(newFactionName).trim().slice(0, 24),
-            randomBrightColor(),
-            null,
-            250
-          );
-          targetFacId = newFac.id;
-          await store.logEvent('FOUND', `FOUNDED: ${clean} created ${newFac.name}`);
-        }
-
-        const spawn = cleanRole === 'streamer' ? findRandomLandCell() : { x: null, y: null };
-
-        player = await store.createPlayer({
-          handle: clean,
-          role: cleanRole,
-          factionId: targetFacId,
-          kickId: sessionKick ? sessionKick.id : null,
-          x: spawn.x,
-          y: spawn.y
-        });
-
-        // Auto-wire Kick chat slug for Kick-authenticated streamers
-        if (sessionKick && cleanRole === 'streamer' && !player.chat_channel) {
-          await store.updatePlayerChatLink(player.id, 'kick', sessionKick.username);
-        }
-
-        if (!sessionKick && socket.request.session) {
-          socket.request.session.guestPlayerId = player.id;
-          socket.request.session.save();
-        }
-      }
-
-      onlinePlayers.set(socket.id, player.id);
-      socket.emit('loggedIn', publicPlayerSummary(player));
-      sendPrivateFactionCode(socket, player);
-      broadcastWorldMeta();
-    } catch (err) {
-      console.error('Login error:', err);
-      socket.emit('toast', 'Login failed.');
-    }
+  // --- Admin God Mode (lets Admins bypass fog-of-war to inspect jammed units, dark sleepers & decoys) ---
+  safeOn('setAdminGodMode', (p) => {
+    if (!isSocketAdmin(socket)) return socket.emit('toast', 'Admin only.');
+    socket.data.adminGodMode = Boolean(p.enabled);
+    socket.emit('adminGodModeState', { enabled: socket.data.adminGodMode });
+    broadcastWorldMeta();
   });
 
-  socket.on('mapAction', async ({ tool, x, y, x2, y2, lat, lng, lat2, lng2, adminMode, adminFactionId }) => {
-    try {
-      if (rateLimit('mapAction', 220)) return;
-      const player = store.state.players.find((p) => p.id === onlinePlayers.get(socket.id));
-      if (!player) return;
+  safeOn('login', async (p) => {
+    if (rateLimit('login', 1000)) return socket.emit('toast', 'Please wait 1s before trying to log in again.');
+    const ip = getSocketIp(socket);
+    const now = Date.now();
+    if (!isAdmin && now - (loginIpLastAt.get(ip) || 0) < 1000) {
+      return socket.emit('toast', 'Too many login attempts — please wait 1s.');
+    }
+    loginIpLastAt.set(ip, now);
 
-      let gx = x;
-      let gy = y;
-      if (Number.isFinite(lat) && Number.isFinite(lng)) {
-        const mapped = sim.map.latLngToGrid(lat, lng, 1);
-        if (!mapped.inBounds) return;
-        gx = mapped.x;
-        gy = mapped.y;
-      }
+    const { handle, role, factionId, newFactionName, modInviteCode } = p;
+    const sessionKick = socket.request.session?.kickUser || null;
+    const clean = sanitizeText(handle ?? sessionKick?.username ?? '', 24);
+    if (!clean) return;
+    if (/^bot_/i.test(clean)) {
+      return socket.emit('toast', 'Handles starting with "Bot_" are reserved for AI bots.');
+    }
 
-      if (gx == null || gy == null || gx < 1 || gx >= sim.W - 1 || gy < 1 || gy >= sim.H - 1) return;
-      if (!sim.land[gy * sim.W + gx]) {
-        const snapped = sim.map.snapToNearestLand(gx, gy);
-        if (Math.hypot(snapped.x - gx, snapped.y - gy) > 3) return;
-        gx = snapped.x;
-        gy = snapped.y;
-      }
+    let player = null;
+    if (sessionKick) {
+      player = store.state.players.find((pl) => pl.kick_id === sessionKick.id);
+    } else if (socket.request.session?.guestPlayerId) {
+      player = store.state.players.find((pl) => pl.id === socket.request.session.guestPlayerId);
+    }
 
-      const useAdmin = Boolean(adminMode && isSocketAdmin(socket));
-      const targetFactionId = useAdmin ? Number(adminFactionId) : player.faction_id;
-      const fac = store.state.factions[targetFactionId];
-      if (!fac) return;
-
-      if (tool === 'moveStreamer') {
-        if (player.role !== 'streamer' && !useAdmin) return;
-        if (player.x == null || player.y == null) {
-          await store.updatePlayerPos(player.id, gx, gy);
+    if (!player) {
+      const handleMatch = store.state.players.find(
+        (pl) => pl.handle.toLowerCase() === clean.toLowerCase()
+      );
+      if (handleMatch) {
+        if (sessionKick && !handleMatch.kick_id) {
+          await store.updatePlayerKickId(handleMatch.id, sessionKick.id);
+          player = handleMatch;
+        } else if (isAdmin) {
+          player = handleMatch;
         } else {
-          setWaypoint(sim, player, gx, gy);
+          return socket.emit('toast', 'Handle already taken — pick another handle or log in with Kick.');
         }
-        broadcastWorldMeta();
-      } else if (tool === 'spawnBotStreamer' && useAdmin) {
-        const botName = `Bot_${Date.now().toString().slice(-4)}`;
-        await store.createPlayer({
-          handle: botName,
-          role: 'streamer',
-          factionId: targetFactionId,
-          x: gx,
-          y: gy,
-          isBot: true
-        });
-        broadcastWorldMeta();
-      } else if (tool === 'wall') {
-        if (player.role !== 'mod' && !useAdmin) return;
-        let gx2 = x2;
-        let gy2 = y2;
-        if (Number.isFinite(lat2) && Number.isFinite(lng2)) {
-          const mapped2 = sim.map.latLngToGrid(lat2, lng2, 1);
-          gx2 = mapped2.x;
-          gy2 = mapped2.y;
-        }
-        if (gx2 == null || gy2 == null) {
-          gx2 = Math.min(sim.W - 2, gx + 2);
-          gy2 = gy;
-        }
-        // Clamp max wall segment length per build so walls stay tactical & cost-balanced
-        const dx = gx2 - gx;
-        const dy = gy2 - gy;
-        const dist = Math.hypot(dx, dy);
-        const maxLen = CONFIG.WALL_MAX_SEGMENT_CELLS;
-        if (dist > maxLen) {
-          gx2 = Math.round(gx + (dx / dist) * maxLen);
-          gy2 = Math.round(gy + (dy / dist) * maxLen);
-        }
-        gx2 = Math.max(1, Math.min(sim.W - 2, Math.round(gx2)));
-        gy2 = Math.max(1, Math.min(sim.H - 2, Math.round(gy2)));
-
-        if (!useAdmin) {
-          const discount = sim.hasPerk(targetFactionId, 'tech') ? 0.7 : 1.0;
-          const cost = Math.round(CONFIG.TOWER_COSTS.wall * discount);
-          if (fac.war_chest < cost) {
-            return socket.emit('toast', `Need $${cost} in War Chest to build Wall (have $${fac.war_chest})`);
-          }
-          await store.updateWarChest(targetFactionId, fac.war_chest - cost);
-        }
-
-        await store.addStructure({
-          type: 'wall',
-          x: gx,
-          y: gy,
-          x2: gx2,
-          y2: gy2,
-          factionId: targetFactionId,
-          ownerPlayerId: player.id
-        });
-        broadcastWorldMeta();
-      } else if (CONFIG.TOWER_COSTS[tool]) {
-        if (player.role !== 'mod' && !useAdmin) return;
-        if (!useAdmin) {
-          const discount = sim.hasPerk(targetFactionId, 'tech') ? 0.7 : 1.0;
-          const cost = Math.round(CONFIG.TOWER_COSTS[tool] * discount);
-          if (fac.war_chest < cost) {
-            return socket.emit('toast', `Need $${cost} in War Chest to build ${tool} (have $${fac.war_chest})`);
-          }
-          await store.updateWarChest(targetFactionId, fac.war_chest - cost);
-        }
-        await store.addStructure({
-          type: tool,
-          x: gx,
-          y: gy,
-          factionId: targetFactionId,
-          ownerPlayerId: player.id
-        });
-        broadcastWorldMeta();
-      } else if (tool === 'surge') {
-        if (!useAdmin) return socket.emit('toast', 'Use the Viewer Shop for Goo Surges.');
-        sim.applySurge(gx, gy, targetFactionId, 5, 11);
-      } else if (tool === 'erase') {
-        if (player.role !== 'mod' && !useAdmin) return;
-        await store.removeStructuresNear(gx, gy, 4, useAdmin ? null : player.faction_id);
-        if (useAdmin) {
-          for (const p of store.state.players) {
-            if (p.x != null && Math.hypot(p.x - gx, p.y - gy) <= 3 && p.id !== player.id) {
-              p.targetX = null;
-              p.targetY = null;
-              await store.updatePlayerPos(p.id, null, null);
-            }
-          }
-        }
-        broadcastWorldMeta();
       }
-    } catch (err) {
-      console.error('mapAction error:', err);
+    }
+
+    let isNewRebelDrop = false;
+    const campaignDay = getCampaignDay();
+
+    if (!player) {
+      let targetFacId =
+        factionId === 'auto' || !factionId ? pickBalancedFactionId() : Number(factionId);
+      if (!store.state.factions[targetFacId]) targetFacId = pickBalancedFactionId();
+
+      const cleanRole = role === 'mod' ? 'mod' : 'streamer';
+      const cleanFacName = sanitizeText(newFactionName ?? '', 24);
+      const creatingNewFaction = Boolean(cleanFacName);
+
+      if (cleanRole === 'mod' && !creatingNewFaction && !isAdmin) {
+        if (!store.verifyModInviteCode(targetFacId, modInviteCode)) {
+          return socket.emit(
+            'toast',
+            `Invalid Mod Invite Code for ${store.state.factions[targetFacId]?.name}. Ask your faction streamer for the 6-char code!`
+          );
+        }
+      }
+
+      if (creatingNewFaction) {
+        if (Object.keys(store.state.factions).length >= 24) {
+          return socket.emit('toast', 'Maximum 24 active factions reached for this season.');
+        }
+        // Day-scaled catch-up War Chest so late-month founders can build Walls & Turrets on Stream 1!
+        const starterChest = 250 + Math.min(350, (campaignDay - 1) * 15);
+        const newFac = await store.createFaction(
+          cleanFacName,
+          randomBrightColor(),
+          null,
+          starterChest
+        );
+        targetFacId = newFac.id;
+        await store.logEvent('FOUND', `FOUNDED: ${clean} created ${newFac.name} (Starter Chest: $${starterChest})`);
+      }
+
+      const isLateJoin = campaignDay >= 2 || creatingNewFaction;
+      const spawn = cleanRole === 'streamer' ? findPlayableSpawnCell(isLateJoin) : { x: null, y: null };
+      const rebelTicks = cleanRole === 'streamer' && isLateJoin ? CONFIG.REBEL_LIVE_TICKS : 0;
+
+      player = await store.createPlayer({
+        handle: clean,
+        role: cleanRole,
+        factionId: targetFacId,
+        kickId: sessionKick ? sessionKick.id : null,
+        x: spawn.x,
+        y: spawn.y,
+        presence: 'live',
+        rebelLiveTicks: rebelTicks
+      });
+
+      if (cleanRole === 'streamer' && spawn.x != null) {
+        // Always give new streamers a crisp landing splash; Day 2+ gets full Rebel Drop!
+        const splashRadius = isLateJoin ? 5 : 3;
+        const splashAmt = isLateJoin ? 12 : 8;
+        sim.applySurge(spawn.x, spawn.y, targetFacId, splashRadius, splashAmt, {
+          clearEnemyFirst: isLateJoin,
+          respectHomeShield: true
+        });
+        if (isLateJoin) {
+          player.rebelShieldUntil = Date.now() + CONFIG.REBEL_SHIELD_MS;
+          isNewRebelDrop = true;
+        }
+      }
+
+      if (sessionKick && cleanRole === 'streamer' && !player.chat_channel) {
+        await store.updatePlayerChatLink(player.id, 'kick', sessionKick.username);
+      }
+
+      if (!sessionKick && socket.request.session) {
+        socket.request.session.guestPlayerId = player.id;
+        socket.request.session.save(() => {});
+      }
+    }
+
+    if (player.role === 'streamer') {
+      wakeStreamer(player, 'login');
+    }
+
+    // Check if this new streamer pushed us into the next Frontier Stage!
+    evaluateFrontierExpansion(true);
+
+    troopers.leave(socket.id);
+    onlinePlayers.set(socket.id, player.id);
+    socket.emit('loggedIn', publicPlayerSummary(player));
+    sendPrivateFactionCode(socket, player);
+
+    if (isNewRebelDrop) {
+      const fac = store.state.factions[player.faction_id];
+      const msg = `☄️ REBEL DROP! ${player.handle} (${fac?.name}) landed with a 3h Surge & 60m Spawn Shield!`;
+      await store.logEvent('REBEL_DROP', msg);
+      io.emit('mapEffect', {
+        type: 'rebel_drop',
+        x: player.x,
+        y: player.y,
+        radius: 7,
+        color: fac?.color || '#fbbf24'
+      });
+      io.emit('toast', { message: msg, x: player.x, y: player.y, zoom: 5.8, sfx: 'boost' });
+      recordEventTimelapse('REBEL_DROP', msg);
+    }
+
+    broadcastWorldMeta();
+  });
+
+  // --- LIVE / RESTING Presence Toggle ---
+  safeOn('setPresence', (p) => {
+    const mode = String(p.mode ?? '');
+    const player = store.state.players.find((pl) => pl.id === onlinePlayers.get(socket.id));
+    if (!player || player.role !== 'streamer') return;
+    const now = Date.now();
+    if (mode === 'resting') {
+      if (combat.getActiveClashForPlayer(player.id)) {
+        return socket.emit('toast', 'Cannot go Resting during an active Live Clash!');
+      }
+      if (now < (player.combatLogoutUntil || 0)) {
+        const left = Math.ceil((player.combatLogoutUntil - now) / 1000);
+        return socket.emit('toast', `Combat timer active — wait ${left}s before going Resting.`);
+      }
+      player.presence = 'resting';
+      player.manualPresence = 'resting';
+      player.targetX = null;
+      player.targetY = null;
+      if (returnStolenFlagsOnRest(player)) {
+        io.emit('toast', `🌙 ${player.handle} rested — unbanked stolen flags returned to their owners.`);
+      } else {
+        socket.emit('toast', '🌙 Camp fortified (RESTING). Your flag & core camp are safe while offline.');
+      }
+    } else {
+      player.manualPresence = null;
+      wakeStreamer(player, 'manual', now);
+    }
+    broadcastWorldMeta();
+  });
+
+  // --- Map Actions (Move, 3 Simplified Mod Structures, Erase) ---
+  safeOn('mapAction', async (p) => {
+    if (rateLimit('mapAction', 220)) return;
+    const { tool, x, y, x2, y2, lat, lng, lat2, lng2, adminMode, adminFactionId } = p;
+    const player = store.state.players.find((pl) => pl.id === onlinePlayers.get(socket.id));
+    if (!player) return;
+
+    let gx = Number(x);
+    let gy = Number(y);
+    let fx = gx;
+    let fy = gy;
+    if (lat != null && lng != null && Number.isFinite(Number(lat)) && Number.isFinite(Number(lng))) {
+      const mapped = sim.map.latLngToGrid(Number(lat), Number(lng), 1);
+      if (!mapped.inBounds) return;
+      gx = mapped.x;
+      gy = mapped.y;
+      const mappedFloat =
+        typeof sim.map.latLngToGridFloat === 'function'
+          ? sim.map.latLngToGridFloat(Number(lat), Number(lng), 0)
+          : mapped;
+      fx = mappedFloat.x;
+      fy = mappedFloat.y;
+    }
+
+    if (!Number.isFinite(gx) || !Number.isFinite(gy)) return;
+    if (!Number.isFinite(fx) || !Number.isFinite(fy)) return;
+    if (gx < 1 || gx >= sim.W - 1 || gy < 1 || gy >= sim.H - 1) return;
+
+    const cellX = Math.round(gx);
+    const cellY = Math.round(gy);
+    if (!sim.playable[cellY * sim.W + cellX]) {
+      const snapped = sim.snapToPlayableLand(cellX, cellY);
+      if (Math.hypot(snapped.x - cellX, snapped.y - cellY) > 4) {
+        return socket.emit('toast', 'That area is still locked behind the Stormwall Frontier!');
+      }
+      gx = snapped.x;
+      gy = snapped.y;
+      fx = snapped.x;
+      fy = snapped.y;
+    } else {
+      gx = cellX;
+      gy = cellY;
+    }
+
+    const useAdmin = Boolean(adminMode && isSocketAdmin(socket));
+    const targetFactionId = useAdmin ? Number(adminFactionId) : player.faction_id;
+    const fac = store.state.factions[targetFactionId];
+    if (!fac) return;
+
+    const cleanTool = String(tool ?? '');
+    const normalizedTool = normalizeStructureType(cleanTool);
+
+    if (cleanTool === 'moveStreamer') {
+      if (player.role !== 'streamer' && !useAdmin) return;
+      wakeStreamer(player, 'move');
+      if (player.x == null || player.y == null) {
+        await store.updatePlayerPos(player.id, fx, fy);
+      } else {
+        setWaypoint(sim, player, fx, fy);
+      }
+      broadcastWorldMeta();
+    } else if (cleanTool === 'spawnBotStreamer' && useAdmin) {
+      const botName = `Bot_${Date.now().toString().slice(-4)}_${demoSeq++}`;
+      await store.createPlayer({
+        handle: botName,
+        role: 'streamer',
+        factionId: targetFactionId,
+        x: gx,
+        y: gy,
+        isBot: true,
+        presence: 'live'
+      });
+      evaluateFrontierExpansion(true);
+      broadcastWorldMeta();
+    } else if (normalizedTool === 'wall') {
+      if (player.role !== 'mod' && !useAdmin) return;
+      let gx2 = null;
+      let gy2 = null;
+      if (lat2 != null && lng2 != null && Number.isFinite(Number(lat2)) && Number.isFinite(Number(lng2))) {
+        const mapped2 = sim.map.latLngToGrid(Number(lat2), Number(lng2), 1);
+        gx2 = mapped2.x;
+        gy2 = mapped2.y;
+      } else if (x2 != null || y2 != null) {
+        const nx2 = Number(x2);
+        const ny2 = Number(y2);
+        if (!Number.isFinite(nx2) || !Number.isFinite(ny2)) return;
+        gx2 = nx2;
+        gy2 = ny2;
+      } else {
+        gx2 = Math.min(sim.W - 2, gx + 2);
+        gy2 = gy;
+      }
+
+      const dx = gx2 - gx;
+      const dy = gy2 - gy;
+      const dist = Math.hypot(dx, dy);
+      const maxLen = CONFIG.WALL_MAX_SEGMENT_CELLS;
+      if (dist > maxLen) {
+        gx2 = Math.round(gx + (dx / dist) * maxLen);
+        gy2 = Math.round(gy + (dy / dist) * maxLen);
+      }
+      gx2 = Math.max(1, Math.min(sim.W - 2, Math.round(gx2)));
+      gy2 = Math.max(1, Math.min(sim.H - 2, Math.round(gy2)));
+
+      if (!useAdmin) {
+        const existingWalls = store.state.structures.filter(
+          (s) => s.factionId === targetFactionId && s.type === 'wall'
+        ).length;
+        if (existingWalls >= CONFIG.STRUCTURE_CAPS.wall) {
+          return socket.emit('toast', `Wall cap reached (${CONFIG.STRUCTURE_CAPS.wall}). Erase an old wall first!`);
+        }
+        if (sim.getHostileOozeAt(gx, gy, targetFactionId) > 2.5) {
+          return socket.emit('toast', 'Cannot build Walls inside deep enemy goo!');
+        }
+        const nearHub = sim.hubs.some((h) => Math.hypot(h.x - gx, h.y - gy) <= 3);
+        if (nearHub) {
+          return socket.emit('toast', 'Cannot build Walls directly on top of a City Hub!');
+        }
+        const cost = CONFIG.TOWER_COSTS.wall;
+        if (fac.war_chest < cost) {
+          return socket.emit('toast', `Need $${cost} in War Chest to build Wall (have $${fac.war_chest})`);
+        }
+        await store.updateWarChest(targetFactionId, fac.war_chest - cost);
+      }
+
+      await store.addStructure({
+        type: 'wall',
+        x: gx,
+        y: gy,
+        x2: gx2,
+        y2: gy2,
+        factionId: targetFactionId,
+        ownerPlayerId: player.id
+      });
+      broadcastWorldMeta();
+    } else if (normalizedTool === 'jammer') {
+      if (player.role !== 'mod' && !useAdmin) return;
+      const cost = CONFIG.TOWER_COSTS.jammer || 45;
+      if (!useAdmin && fac.war_chest < cost) {
+        return socket.emit('toast', `Need $${cost} in War Chest to deploy Signal Jammer (have $${fac.war_chest})`);
+      }
+      const res = ew.deployJammer({ x: gx, y: gy, factionId: targetFactionId, ownerPlayerId: player.id });
+      if (!res.ok) return socket.emit('toast', res.reason);
+      if (!useAdmin) await store.updateWarChest(targetFactionId, fac.war_chest - cost);
+      io.emit('toast', {
+        message: `📡 ELECTRONIC FOG! ${fac.name} deployed a 90s Signal Jammer!`,
+        x: gx,
+        y: gy,
+        zoom: 5.8,
+        sfx: 'safezone'
+      });
+      io.emit('mapEffect', { type: 'boost', x: gx, y: gy, radius: 10, color: '#a855f7' });
+      broadcastWorldMeta();
+    } else if (normalizedTool === 'decoy') {
+      if (player.role !== 'mod' && !useAdmin) return;
+      const cost = CONFIG.TOWER_COSTS.decoy || 25;
+      if (!useAdmin && fac.war_chest < cost) {
+        return socket.emit('toast', `Need $${cost} in War Chest to deploy Ghost Decoy (have $${fac.war_chest})`);
+      }
+      const facStreamers = store.state.players.filter(
+        (pl) => pl.role === 'streamer' && pl.faction_id === targetFactionId
+      );
+      const spoofHandle = facStreamers.length
+        ? facStreamers[Math.floor(Math.random() * facStreamers.length)].handle
+        : `Ghost_${fac.name.split(' ')[0]}`;
+      const res = ew.deployDecoy({
+        x: gx,
+        y: gy,
+        factionId: targetFactionId,
+        ownerPlayerId: player.id,
+        handle: spoofHandle
+      });
+      if (!res.ok) return socket.emit('toast', res.reason);
+      if (!useAdmin) await store.updateWarChest(targetFactionId, fac.war_chest - cost);
+      socket.emit('toast', `👻 Ghost Decoy "${spoofHandle}" deployed for 75s — enemy radar baited!`);
+      broadcastWorldMeta();
+    } else if (CONFIG.TOWER_COSTS[normalizedTool]) {
+      if (player.role !== 'mod' && !useAdmin) return;
+      if (!useAdmin) {
+        const cap = CONFIG.STRUCTURE_CAPS[normalizedTool] || 10;
+        const existing = store.state.structures.filter(
+          (s) => s.factionId === targetFactionId && s.type === normalizedTool
+        ).length;
+        if (existing >= cap) {
+          return socket.emit('toast', `${normalizedTool} cap reached (${cap}). Erase one first!`);
+        }
+        const cost = CONFIG.TOWER_COSTS[normalizedTool];
+        if (fac.war_chest < cost) {
+          return socket.emit(
+            'toast',
+            `Need $${cost} in War Chest to build ${normalizedTool} (have $${fac.war_chest})`
+          );
+        }
+        await store.updateWarChest(targetFactionId, fac.war_chest - cost);
+      }
+      await store.addStructure({
+        type: normalizedTool,
+        x: gx,
+        y: gy,
+        factionId: targetFactionId,
+        ownerPlayerId: player.id
+      });
+      broadcastWorldMeta();
+    } else if (cleanTool === 'surge') {
+      if (!useAdmin) return socket.emit('toast', 'Use the Viewer Shop for Goo Surges.');
+      sim.applySurge(gx, gy, targetFactionId, 5, 11);
+    } else if (cleanTool === 'erase') {
+      if (player.role !== 'mod' && !useAdmin) return;
+      await store.removeStructuresNear(gx, gy, 4, useAdmin ? null : player.faction_id);
+      if (useAdmin) {
+        for (const pl of store.state.players) {
+          if (pl.x != null && Math.hypot(pl.x - gx, pl.y - gy) <= 3 && pl.id !== player.id) {
+            pl.targetX = null;
+            pl.targetY = null;
+            await store.updatePlayerPos(pl.id, null, null);
+          }
+        }
+      }
+      broadcastWorldMeta();
     }
   });
 
-  // --- Hybrid IRL GPS updates from /irl/:handle ---
-  socket.on('irlLocation', ({ handle, lat, lng, hybridAvatar }) => {
+  // --- Live IRL GPS (ON/OFF toggle + slow-march catch-up, never teleports!) ---
+  safeOn('irlLocation', (p) => {
     if (rateLimit('irlLocation', 1000)) return;
+    const handle = String(p.handle ?? '');
     const player = store.state.players.find(
-      (p) => p.handle.toLowerCase() === String(handle || '').toLowerCase() && p.role === 'streamer'
+      (pl) => pl.handle.toLowerCase() === handle.toLowerCase() && pl.role === 'streamer'
     );
     if (!player) return socket.emit('irlAck', { ok: false, reason: 'Deploy this streamer handle on the map first.' });
+    if (!isIrlAuthorized(socket, player, p.token)) {
+      return socket.emit('irlAck', { ok: false, reason: 'Unauthorized IRL GPS update.' });
+    }
+    wakeStreamer(player, 'irl');
     const res = updateIrlGps(sim, player, {
-      lat: Number(lat),
-      lng: Number(lng),
-      hybridAvatar: Boolean(hybridAvatar)
+      lat: Number(p.lat),
+      lng: Number(p.lng),
+      hybridAvatar: Boolean(p.hybridAvatar)
     });
     if (!res) return socket.emit('irlAck', { ok: false, reason: 'Invalid GPS coordinates.' });
     socket.emit('irlAck', { ok: true, ...res });
     broadcastWorldMeta();
   });
 
+  safeOn('disableIrl', (p) => {
+    const me = store.state.players.find((pl) => pl.id === onlinePlayers.get(socket.id));
+    const handle = String(p.handle ?? '');
+    const target =
+      (handle
+        ? store.state.players.find((pl) => pl.handle.toLowerCase() === handle.toLowerCase() && pl.role === 'streamer')
+        : null) || me;
+    if (!target) return;
+    if (!isIrlAuthorized(socket, target, p.token)) {
+      return socket.emit('toast', 'Unauthorized IRL GPS toggle.');
+    }
+    disableIrlGps(target);
+    socket.emit('toast', '📡 GPS OFF — piloting virtually (turn back on anytime to march to your GPS).');
+    broadcastWorldMeta();
+  });
+
   // --- Live Chat Connection & Test Chat Swarm ---
-  socket.on('connectChat', async ({ platform, channel, targetHandle }) => {
-    const me = store.state.players.find((p) => p.id === onlinePlayers.get(socket.id));
+  safeOn('connectChat', async (p) => {
+    const me = store.state.players.find((pl) => pl.id === onlinePlayers.get(socket.id));
     const useAdmin = isSocketAdmin(socket);
+    const targetHandle = String(p.targetHandle ?? '');
     const target =
       (useAdmin && targetHandle
-        ? store.state.players.find((p) => p.handle.toLowerCase() === targetHandle.toLowerCase())
+        ? store.state.players.find((pl) => pl.handle.toLowerCase() === targetHandle.toLowerCase())
         : null) || me;
 
     if (!target || target.role !== 'streamer') {
       return socket.emit('toast', 'Select or deploy as a streamer node to link chat.');
     }
 
+    const platform = String(p.platform ?? '').trim().toLowerCase();
+    const channel = String(p.channel ?? '').trim();
     const res = chatFuel.connectChannel(target.id, platform, channel, (status) => {
       socket.emit('toast', status.info);
       broadcastWorldMeta();
@@ -774,12 +1751,13 @@ io.on('connection', (socket) => {
     broadcastWorldMeta();
   });
 
-  socket.on('disconnectChat', async ({ targetHandle } = {}) => {
-    const me = store.state.players.find((p) => p.id === onlinePlayers.get(socket.id));
+  safeOn('disconnectChat', async (p) => {
+    const me = store.state.players.find((pl) => pl.id === onlinePlayers.get(socket.id));
     const useAdmin = isSocketAdmin(socket);
+    const targetHandle = String(p.targetHandle ?? '');
     const target =
       (useAdmin && targetHandle
-        ? store.state.players.find((p) => p.handle.toLowerCase() === targetHandle.toLowerCase())
+        ? store.state.players.find((pl) => pl.handle.toLowerCase() === targetHandle.toLowerCase())
         : null) || me;
     if (!target) return;
     chatFuel.disconnectChannel(target.id);
@@ -787,52 +1765,99 @@ io.on('connection', (socket) => {
     broadcastWorldMeta();
   });
 
-  socket.on('toggleChatSwarm', ({ targetHandle, enable, rate = 4 } = {}) => {
-    const me = store.state.players.find((p) => p.id === onlinePlayers.get(socket.id));
+  safeOn('toggleChatSwarm', (p) => {
+    const me = store.state.players.find((pl) => pl.id === onlinePlayers.get(socket.id));
     const useAdmin = isSocketAdmin(socket);
+    const targetHandle = String(p.targetHandle ?? '');
     const target =
       (targetHandle
-        ? store.state.players.find((p) => p.handle.toLowerCase() === targetHandle.toLowerCase())
+        ? store.state.players.find((pl) => pl.handle.toLowerCase() === targetHandle.toLowerCase())
         : null) || me;
     if (!target || target.role !== 'streamer') return socket.emit('toast', 'Pick a streamer node first.');
     if (!useAdmin && target.id !== me?.id) return socket.emit('toast', 'Can only swarm your own node.');
 
-    const active = chatFuel.toggleSwarm(target.id, target.handle, Boolean(enable), Number(rate) || 4);
+    const active = chatFuel.toggleSwarm(target.id, target.handle, Boolean(p.enable), Number(p.rate) || 4);
     socket.emit('toast', active ? `Chat Swarm ON for ${target.handle}!` : `Chat Swarm OFF for ${target.handle}.`);
     broadcastWorldMeta();
   });
 
-  socket.on('sendTestChat', ({ targetHandle, username, text }) => {
+  safeOn('sendTestChat', (p) => {
     if (rateLimit('sendTestChat', 400)) return;
+    const targetHandle = String(p.targetHandle ?? '');
     const target = store.state.players.find(
-      (p) => p.handle.toLowerCase() === String(targetHandle || '').toLowerCase() && p.role === 'streamer'
+      (pl) => pl.handle.toLowerCase() === targetHandle.toLowerCase() && pl.role === 'streamer'
     );
     if (!target) return;
-    chatFuel.ingestMessage(target.id, {
+    // Free web cheer NEVER wakes a RESTING streamer and binds cooldown strictly to socket.id!
+    const res = chatFuel.ingestMessage(target.id, {
       platform: 'web',
-      userId: `web:${socket.id}:${username || 'viewer'}`,
-      username: username || 'WebViewer',
-      text: text || 'GOO!'
+      userId: `web:${socket.id}`,
+      username: sanitizeText(p.username ?? '', 24) || 'WebViewer',
+      text: sanitizeText(p.text ?? '', 120) || 'GOO!',
+      allowWake: false
     });
+    if (!res.accepted && res.reason === 'streamer_resting') {
+      socket.emit('toast', `${target.handle} is RESTING (offline) — cheers only boost LIVE streamers.`);
+    }
   });
 
-  // --- Diplomacy & Admin Controls ---
-  socket.on('donateWarChest', async ({ adminMode, adminFactionId } = {}) => {
+  // --- Diplomacy, On-Stream Betrayal & Admin Controls ---
+  safeOn('executeBetrayal', async (p) => {
+    const player = store.state.players.find((pl) => pl.id === onlinePlayers.get(socket.id));
+    if (!player) return socket.emit('toast', 'Deploy as a streamer first.');
+    const useAdmin = Boolean(p.adminMode && isSocketAdmin(socket));
+    const cleanFacName = sanitizeText(p.newFactionName ?? '', 24);
+    const res = await diplomacy.executeBetrayal(player, cleanFacName, useAdmin);
+    if (!res.ok) return socket.emit('toast', res.reason);
+
+    io.emit('toast', {
+      message: res.summary,
+      x: player.x,
+      y: player.y,
+      zoom: 6.0,
+      sfx: 'vote'
+    });
+    io.emit('mapEffect', {
+      type: 'betrayal',
+      x: player.x,
+      y: player.y,
+      radius: 8,
+      color: res.rebelFaction.color
+    });
+    io.emit('overlayAlert', {
+      kind: 'betrayal',
+      targetHandle: player.handle,
+      factionId: res.oldFaction?.id,
+      message: res.summary,
+      color: '#f59e0b'
+    });
+    recordEventTimelapse('BETRAYAL', res.summary);
+    broadcastWorldMeta();
+  });
+
+  safeOn('donateWarChest', async (p) => {
     if (!isSocketAdmin(socket)) return socket.emit('toast', 'Admin only.');
-    const player = store.state.players.find((p) => p.id === onlinePlayers.get(socket.id));
-    if (!player) return;
-    const facId = adminMode ? Number(adminFactionId) : player.faction_id;
-    if (!store.state.factions[facId]) return;
+    const player = store.state.players.find((pl) => pl.id === onlinePlayers.get(socket.id));
+    const facId = p.adminMode && p.adminFactionId ? Number(p.adminFactionId) : player?.faction_id;
+    if (!facId || !store.state.factions[facId]) return;
     await store.updateWarChest(facId, store.state.factions[facId].war_chest + 100);
     broadcastWorldMeta();
   });
 
-  socket.on('proposeSplit', async ({ splinterNames, adminMode, adminFactionId }) => {
-    const player = store.state.players.find((p) => p.id === onlinePlayers.get(socket.id));
+  safeOn('proposeSplit', async (p) => {
+    const player = store.state.players.find((pl) => pl.id === onlinePlayers.get(socket.id));
     if (!player) return;
-    const useAdmin = Boolean(adminMode && isSocketAdmin(socket));
-    const sourceFacId = useAdmin ? Number(adminFactionId) : player.faction_id;
-    const options = (splinterNames || []).map((s) => String(s).trim().slice(0, 24)).filter(Boolean);
+    const useAdmin = Boolean(p.adminMode && isSocketAdmin(socket));
+    if (!useAdmin && player.role !== 'streamer') {
+      return socket.emit('toast', 'Only Streamers can call a Faction Split vote.');
+    }
+    const sourceFacId = useAdmin ? Number(p.adminFactionId) : player.faction_id;
+    if (!Array.isArray(p.splinterNames)) {
+      return socket.emit('toast', 'Provide splinter faction names as a list.');
+    }
+    const options = p.splinterNames
+      .map((s) => sanitizeText(s, 24))
+      .filter((s) => s && s !== '__STAY__');
     const res = await diplomacy.startSplit(player, sourceFacId, options, useAdmin, onlinePlayers, broadcastWorldMeta);
     if (!res.ok) return socket.emit('toast', res.reason);
     io.emit('toast', {
@@ -844,16 +1869,19 @@ io.on('connection', (socket) => {
     });
   });
 
-  socket.on('proposeMerge', async ({ targetFactionId, mergedName, adminMode, adminFactionId }) => {
-    const player = store.state.players.find((p) => p.id === onlinePlayers.get(socket.id));
+  safeOn('proposeMerge', async (p) => {
+    const player = store.state.players.find((pl) => pl.id === onlinePlayers.get(socket.id));
     if (!player) return;
-    const useAdmin = Boolean(adminMode && isSocketAdmin(socket));
-    const sourceFacId = useAdmin ? Number(adminFactionId) : player.faction_id;
-    const name = String(mergedName || '').trim().slice(0, 24);
+    const useAdmin = Boolean(p.adminMode && isSocketAdmin(socket));
+    if (!useAdmin && player.role !== 'streamer') {
+      return socket.emit('toast', 'Only Streamers can propose a Faction Merge.');
+    }
+    const sourceFacId = useAdmin ? Number(p.adminFactionId) : player.faction_id;
+    const name = sanitizeText(p.mergedName ?? '', 24);
     const res = await diplomacy.startMerge(
       player,
       sourceFacId,
-      Number(targetFactionId),
+      Number(p.targetFactionId),
       name,
       useAdmin,
       onlinePlayers,
@@ -862,7 +1890,7 @@ io.on('connection', (socket) => {
     if (!res.ok) return socket.emit('toast', res.reason);
     io.emit('toast', {
       message: `🤝 MERGE VOTE CALLED: ${store.state.factions[sourceFacId]?.name || '?'} + ${
-        store.state.factions[Number(targetFactionId)]?.name || '?'
+        store.state.factions[Number(p.targetFactionId)]?.name || '?'
       } -> "${name}"`,
       x: player.x,
       y: player.y,
@@ -871,42 +1899,231 @@ io.on('connection', (socket) => {
     });
   });
 
-  socket.on('castVote', ({ choice }) => {
+  safeOn('castVote', (p) => {
     const playerId = onlinePlayers.get(socket.id);
-    if (playerId) diplomacy.castVote(playerId, choice, onlinePlayers, broadcastWorldMeta);
+    if (playerId && p.choice != null) {
+      diplomacy.castVote(playerId, String(p.choice), onlinePlayers, broadcastWorldMeta);
+    }
   });
 
-  socket.on('forceResolveProposal', () => {
+  safeOn('forceResolveProposal', () => {
     if (!isSocketAdmin(socket)) return socket.emit('toast', 'Admin only.');
     diplomacy.resolveProposal(broadcastWorldMeta, true);
   });
 
-  socket.on('switchPacing', ({ pacingId }) => {
+  safeOn('setFrontierOverride', (p) => {
     if (!isSocketAdmin(socket)) return socket.emit('toast', 'Admin only.');
-    const applied = applyPacingPreset(pacingId);
+    store.state.campaign.frontierOverride = p.stage === 'auto' || p.stage == null ? null : Number(p.stage);
+    evaluateFrontierExpansion(true);
+    broadcastWorldMeta();
+    const info = sim.getFrontierPublic();
+    io.emit('toast', `Frontier set to ${info.name} (${info.unlockPct}% unlocked).`);
+  });
+
+  safeOn('setCampaignDay', (p) => {
+    if (!isSocketAdmin(socket)) return socket.emit('toast', 'Admin only.');
+    const targetDay = Math.max(1, Math.min(store.state.campaign.durationDays || 30, Math.floor(Number(p.day) || 1)));
+    store.state.campaign.startedAt = Date.now() - (targetDay - 1) * 86_400_000;
+    evaluateFrontierExpansion(true);
+    store.saveCampaignState().catch(() => {});
+    broadcastWorldMeta();
+    const act = getCampaignAct(targetDay);
+    io.emit('toast', `Season clock set to Day ${targetDay} (${act.name} • ${act.mult}x War Score)`);
+  });
+
+  safeOn('switchPacing', (p) => {
+    if (!isSocketAdmin(socket)) return socket.emit('toast', 'Admin only.');
+    const applied = applyPacingPreset(String(p.pacingId ?? ''));
     if (!applied) return;
+    store.state.campaign.pacing = applied.id;
+    store.saveCampaignState().catch(() => {});
     broadcastWorldMeta();
     io.emit('toast', `Warfare pacing switched to: ${applied.name}`);
   });
 
-  socket.on('togglePause', () => {
+  safeOn('togglePause', () => {
     if (!isSocketAdmin(socket)) return socket.emit('toast', 'Admin only.');
     paused = !paused;
     io.emit('pauseState', paused);
   });
 
-  socket.on('switchMap', async ({ presetId }) => {
+  safeOn('spawnCrate', () => {
     if (!isSocketAdmin(socket)) return socket.emit('toast', 'Admin only.');
-    sim.loadMap(presetId);
-    combat.reset();
+    const crate = crates.spawnCrate(Date.now());
+    if (!crate) return socket.emit('toast', 'Already 2 active Care Packages on the map!');
+    const msg = `📦 CARE PACKAGE DROPPED! Race there for +$${crate.credits} War Chest, Goo Surge & Turbo!`;
+    io.emit('toast', { message: msg, x: crate.x, y: crate.y, zoom: 5.8, sfx: 'safezone' });
+    io.emit('mapEffect', { type: 'rebel_drop', x: crate.x, y: crate.y, radius: 6, color: '#fbbf24' });
+  });
+
+  // --- Viewer Ground Troopers ("Foot Soldiers / Swarm") ---
+  safeOn('joinTrooper', (p) => {
+    if (rateLimit('joinTrooper', 1000)) return;
+    // Leave streamer/mod online map when switching to Trooper so fog-of-war reflects Trooper faction!
+    onlinePlayers.delete(socket.id);
+    const factionId = p.factionId;
+    const targetFacId =
+      factionId === 'auto' || !factionId || !store.state.factions[Number(factionId)]
+        ? pickBalancedFactionId()
+        : Number(factionId);
+    const ip = isSocketAdmin(socket) ? 'admin' : getSocketIp(socket);
+
+    const cleanHandle =
+      sanitizeText(p.handle ?? socket.request.session?.kickUser?.username ?? '', 20) ||
+      `Chatter_${socket.id.slice(0, 4)}`;
+
+    const res = troopers.enlist({
+      socketId: socket.id,
+      ip,
+      handle: cleanHandle,
+      factionId: targetFacId,
+      state: store.state
+    });
+    if (!res.ok) return socket.emit('toast', res.reason);
+
+    socket.emit('trooperJoined', {
+      id: res.trooper.id,
+      handle: res.trooper.handle,
+      faction_id: res.trooper.faction_id,
+      x: res.trooper.x,
+      y: res.trooper.y,
+      emitIntervalSec: Math.round((CONFIG.TROOPER_EMIT_TICKS * CONFIG.TICK_MS) / 1000),
+      gooPerEmit: CONFIG.TROOPER_GOO_AMOUNT
+    });
+    broadcastWorldMeta();
+  });
+
+  safeOn('leaveTrooper', () => {
+    if (troopers.leave(socket.id)) {
+      socket.emit('trooperLeft', { reason: 'Returned to Spectator Satellite View.' });
+      broadcastWorldMeta();
+    }
+  });
+
+  safeOn('moveTrooper', (p) => {
+    if (rateLimit('moveTrooper', 180)) return;
+    let fx = Number(p.x);
+    let fy = Number(p.y);
+    if (p.lat != null && p.lng != null && Number.isFinite(Number(p.lat)) && Number.isFinite(Number(p.lng))) {
+      const mapped =
+        typeof sim.map.latLngToGridFloat === 'function'
+          ? sim.map.latLngToGridFloat(Number(p.lat), Number(p.lng), 0)
+          : sim.map.latLngToGrid(Number(p.lat), Number(p.lng), 1);
+      if (!mapped.inBounds) return;
+      fx = mapped.x;
+      fy = mapped.y;
+    }
+    if (!Number.isFinite(fx) || !Number.isFinite(fy)) return;
+    troopers.setWaypoint(socket.id, fx, fy);
+  });
+
+  safeOn('toggleTrooperStealth', (p) => {
+    if (rateLimit('toggleTrooperStealth', 500)) return;
+    const now = Date.now();
+    const res = troopers.toggleStealth(socket.id, Boolean(p.stealth), now, {
+      arePactAllies: (fa, fb) => diplomacy.arePactAllies(fa, fb, now)
+    });
+    if (!res.ok) return socket.emit('toast', res.reason);
+    socket.emit('trooperStealthState', {
+      stealth: res.stealth,
+      ambushed: res.ambushed
+    });
+    if (res.ambushed) {
+      const fac = store.state.factions[res.trooper.faction_id];
+      io.emit('mapEffect', {
+        type: 'rebel_drop',
+        x: res.trooper.x,
+        y: res.trooper.y,
+        radius: 4,
+        color: fac?.color || '#f97316'
+      });
+      socket.emit('toast', `🔥 SLEEPER CELL WENT HOT! +${CONFIG.SLEEPER_AMBUSH_GOO} ambush goo erupted!`);
+    } else if (res.stealth) {
+      socket.emit('toast', '👻 SLEEPER MODE (DARK): 0 goo, invisible to enemy radar unless spotted by a Beacon/Turret!');
+    } else {
+      socket.emit('toast', '🔥 HOT MODE: Emitting +1 goo every 4s!');
+    }
+  });
+
+  safeOn('proposePact', async (p) => {
+    const player = store.state.players.find((pl) => pl.id === onlinePlayers.get(socket.id));
+    if (!player) return socket.emit('toast', 'Deploy as a streamer first.');
+    const useAdmin = Boolean(p.adminMode && isSocketAdmin(socket));
+    if (!useAdmin && player.role !== 'streamer') {
+      return socket.emit('toast', 'Only Streamers can offer or accept Coalition Pacts.');
+    }
+    const fromFacId = useAdmin && p.adminFactionId ? Number(p.adminFactionId) : player.faction_id;
+    const targetFacId = Number(p.targetFactionId);
+    const { crownFactionId } = computeCrownAndUnderdogs();
+
+    const res = diplomacy.proposePact(player, fromFacId, targetFacId, {
+      crownFactionId,
+      adminMode: useAdmin
+    });
+    if (!res.ok) return socket.emit('toast', res.reason);
+
+    store.state.campaign.pactsJson = diplomacy.exportPacts();
+    await store.saveCampaignState();
+
+    const nameA = store.state.factions[fromFacId]?.name || `#${fromFacId}`;
+    const nameB = store.state.factions[targetFacId]?.name || `#${targetFacId}`;
+    if (res.activated) {
+      const msg = `🤝 COALITION PACT FORMED: ${nameA} + ${nameB} (24h non-aggression & shared passage!)`;
+      await store.logEvent('PACT', msg);
+      io.emit('toast', { message: msg, sfx: 'vote' });
+      io.emit('overlayAlert', { kind: 'buff', factionId: fromFacId, message: msg, color: '#38bdf8' });
+      io.emit('overlayAlert', { kind: 'buff', factionId: targetFacId, message: msg, color: '#38bdf8' });
+    } else {
+      io.emit('toast', `🤝 ${nameA} offered a 24h Coalition Pact to ${nameB}! (${nameB}: open Diplomacy → Pact to accept)`);
+    }
+    broadcastWorldMeta();
+  });
+
+  safeOn('breakPact', async (p) => {
+    const player = store.state.players.find((pl) => pl.id === onlinePlayers.get(socket.id));
+    if (!player) return;
+    const useAdmin = Boolean(p.adminMode && isSocketAdmin(socket));
+    if (!useAdmin && player.role !== 'streamer') {
+      return socket.emit('toast', 'Only Streamers can break a Coalition Pact.');
+    }
+    const facId = useAdmin && p.adminFactionId ? Number(p.adminFactionId) : player.faction_id;
+    const res = diplomacy.breakPact(facId);
+    if (!res.ok) return socket.emit('toast', res.reason);
+
+    store.state.campaign.pactsJson = diplomacy.exportPacts();
+    await store.saveCampaignState();
+
+    const nameA = store.state.factions[facId]?.name || `#${facId}`;
+    const nameB = store.state.factions[res.otherFacId]?.name || `#${res.otherFacId}`;
+    const msg = `💔 PACT BROKEN! ${nameA} backstabbed ${nameB} — borders are HOT!`;
+    await store.logEvent('BETRAYAL', msg);
+    io.emit('toast', { message: msg, sfx: 'clash' });
+    io.emit('overlayAlert', {
+      kind: 'betrayal',
+      factionId: res.otherFacId,
+      message: msg,
+      color: '#f59e0b'
+    });
+    broadcastWorldMeta();
+  });
+
+  safeOn('switchMap', async (p) => {
+    if (!isSocketAdmin(socket)) return socket.emit('toast', 'Admin only.');
+    sim.loadMap(String(p.presetId ?? 'us'), 0);
+    store.state.campaign.mapId = sim.map.id;
+    store.state.campaign.frontierStage = 0;
+    store.state.campaign.frontierOverride = null;
+    clearAllTransientSystems();
     safezone.spawnNext(Date.now());
-    await store.resetRound({ keepPlayers: true });
-    for (const p of store.state.players) {
-      if (p.role === 'streamer' && p.x != null) {
-        const pos = findRandomLandCell();
-        await store.updatePlayerPos(p.id, pos.x, pos.y);
+    await store.resetRound({ keepPlayers: true, resetCampaign: false });
+    for (const pl of store.state.players) {
+      if (pl.role === 'streamer' && pl.x != null) {
+        const pos = findPlayableSpawnCell();
+        await store.updatePlayerPos(pl.id, pos.x, pos.y);
       }
     }
+    evaluateFrontierExpansion(false);
+    await store.saveCampaignState();
     timelapse.clearSnapshots();
     for (const [, s] of io.sockets.sockets) {
       sendInitPayload(s);
@@ -914,183 +2131,456 @@ io.on('connection', (socket) => {
     io.emit('toast', `Switched theater to ${sim.map.name}!`);
   });
 
-  socket.on('clearBots', async () => {
+  safeOn('clearBots', async () => {
     if (!isSocketAdmin(socket)) return socket.emit('toast', 'Admin only.');
-    for (const p of store.state.players) {
-      if (p.is_bot) chatFuel.toggleSwarm(p.id, p.handle, false);
+    for (const pl of store.state.players) {
+      if (pl.is_bot) chatFuel.toggleSwarm(pl.id, pl.handle, false);
     }
     const removed = await store.clearBots();
+    const removedTroopers = troopers.clearDemoTroopers();
     combat.reset();
     broadcastWorldMeta();
-    io.emit('toast', `Cleared ${removed} bot streamer(s).`);
+    io.emit('toast', `Cleared ${removed} bot streamer(s) and ${removedTroopers} demo trooper(s).`);
   });
 
-  socket.on('resetMap', async () => {
+  safeOn('resetMap', async () => {
     if (!isSocketAdmin(socket)) return socket.emit('toast', 'Admin only.');
+    for (const pl of store.state.players) {
+      if (pl.is_bot) chatFuel.toggleSwarm(pl.id, pl.handle, false);
+    }
+    const removedBots = await store.clearBots();
     sim.clearMap();
-    combat.reset();
-    await store.resetRound({ keepPlayers: true });
+    sim.setFrontierStage(0);
+    clearAllTransientSystems();
+    await store.resetRound({ keepPlayers: true, resetCampaign: true });
+    for (const pl of store.state.players) {
+      if (pl.role === 'streamer' && pl.x != null && !sim.isPlayable(pl.x, pl.y)) {
+        const pos = findPlayableSpawnCell();
+        await store.updatePlayerPos(pl.id, pos.x, pos.y);
+      }
+    }
     timelapse.clearSnapshots();
     safezone.spawnNext(Date.now());
     broadcastWorldMeta();
-    io.emit('toast', 'Map & combat state reset.');
+    io.emit('toast', `Season reset (cleared ${removedBots} bot(s), all goo, walls, and towers).`);
   });
 
-  socket.on('spawnDemoBattle', async () => {
+  safeOn('spawnDemoBattle', async () => {
     if (!isSocketAdmin(socket)) return socket.emit('toast', 'Admin only.');
     const facIds = Object.keys(store.state.factions).map(Number).slice(0, 3);
-    const center = sim.hubs[0] || { x: Math.floor(sim.W / 2), y: Math.floor(sim.H / 2) };
-    let spawned = 0;
+    if (facIds.length === 0) return;
+
+    const unlockedHubs = sim.getUnlockedHubs();
+    const center = unlockedHubs[0] || {
+      x: sim.frontierStages[0]?.cx ?? Math.floor(sim.W / 2),
+      y: sim.frontierStages[0]?.cy ?? Math.floor(sim.H / 2),
+      name: 'Frontier Core'
+    };
+    const centerPos = sim.snapToPlayableLand(center.x, center.y);
+    const now = Date.now();
+
+    let spawnedBots = 0;
+    const topFactions = [];
+
     for (let i = 0; i < facIds.length; i++) {
       const fId = facIds[i];
+      const fac = store.state.factions[fId];
+      if (!fac) continue;
+      topFactions.push(fac);
+
+      const angle = (i * Math.PI * 2) / facIds.length;
+      const flankX = centerPos.x + Math.cos(angle) * 10;
+      const flankY = centerPos.y + Math.sin(angle) * 10;
+
+      // 2 rival bot streamers per faction with immediate goo pools + chat swarms
+      let leadBot = null;
       for (let k = 0; k < 2; k++) {
-        const offset = sim.map.snapToNearestLand(
-          center.x + (Math.random() - 0.5) * 16,
-          center.y + (Math.random() - 0.5) * 16
+        const offset = sim.snapToPlayableLand(
+          flankX + (k === 0 ? -2 : 2) + (Math.random() - 0.5) * 4,
+          flankY + (k === 0 ? -2 : 2) + (Math.random() - 0.5) * 4
         );
+        const prefix = sanitizeText(fac.name.split(' ')[0], 10) || `F${fId}`;
         const bot = await store.createPlayer({
-          handle: `Bot_${store.state.factions[fId].name.split(' ')[0]}_${Date.now().toString().slice(-3)}${k}`,
+          handle: `Bot_${prefix}_${demoSeq++}`,
           role: 'streamer',
           factionId: fId,
           x: offset.x,
           y: offset.y,
-          isBot: true
+          isBot: true,
+          presence: 'live'
         });
+        if (!leadBot) leadBot = bot;
+        sim.applySurge(offset.x, offset.y, fId, 4, 11);
         chatFuel.toggleSwarm(bot.id, bot.handle, true, 3);
-        spawned++;
+        spawnedBots++;
+      }
+
+      // 1 fortified Wall + 1 Turret + 1 Beacon per faction around their flank
+      const wallMid = sim.snapToPlayableLand(
+        centerPos.x + Math.cos(angle) * 6,
+        centerPos.y + Math.sin(angle) * 6
+      );
+      const perpX = -Math.sin(angle) * 3;
+      const perpY = Math.cos(angle) * 3;
+      const w1 = sim.snapToPlayableLand(wallMid.x - perpX, wallMid.y - perpY);
+      const w2 = sim.snapToPlayableLand(wallMid.x + perpX, wallMid.y + perpY);
+      await store.addStructure({
+        type: 'wall',
+        x: w1.x,
+        y: w1.y,
+        x2: w2.x,
+        y2: w2.y,
+        factionId: fId,
+        ownerPlayerId: leadBot?.id || null
+      });
+
+      const turretPos = sim.snapToPlayableLand(
+        centerPos.x + Math.cos(angle + 0.25) * 8,
+        centerPos.y + Math.sin(angle + 0.25) * 8
+      );
+      await store.addStructure({
+        type: 'turret',
+        x: turretPos.x,
+        y: turretPos.y,
+        factionId: fId,
+        ownerPlayerId: leadBot?.id || null
+      });
+
+      const beaconPos = sim.snapToPlayableLand(
+        centerPos.x + Math.cos(angle - 0.25) * 9,
+        centerPos.y + Math.sin(angle - 0.25) * 9
+      );
+      await store.addStructure({
+        type: 'beacon',
+        x: beaconPos.x,
+        y: beaconPos.y,
+        factionId: fId,
+        ownerPlayerId: leadBot?.id || null
+      });
+
+      // 1 Signal Jammer on faction 0 flank, 1 Ghost Decoy on faction 1 flank
+      if (i === 0) {
+        ew.deployJammer({ x: flankX, y: flankY, factionId: fId, ownerPlayerId: leadBot?.id || null, now });
+      } else if (i === 1) {
+        ew.deployDecoy({
+          x: flankX,
+          y: flankY,
+          factionId: fId,
+          ownerPlayerId: leadBot?.id || null,
+          handle: leadBot?.handle || `Ghost_${fId}`,
+          now
+        });
       }
     }
+
+    // 1 contested Supply Crate right in the battle center
+    crates.spawnCrate(now, centerPos);
+
+    // 9 demo Viewer Troopers (3 per faction, 1 Dark sleeper each)
+    const demoTroopers = troopers.spawnDemoTroopers(topFactions, centerPos, sim);
+
+    evaluateFrontierExpansion(true);
     broadcastWorldMeta();
-    io.emit('toast', `Spawned ${spawned} rival bot streamers + chat swarms near ${center.name}!`);
+    io.emit(
+      'toast',
+      `⚡ DEMO BATTLE LIVE near ${center.name}: ${spawnedBots} bots, fortifications, Supply Crate, EW Jammer/Decoy & ${demoTroopers.length} Swarm Troopers!`
+    );
   });
 
-  // --- Modular Viewer Companion Shop ---
-  socket.on('viewerPurchase', async ({ itemId, targetHandle, buyerName }) => {
-    try {
-      if (rateLimit('viewerPurchase', 1500)) return socket.emit('toast', 'Shop cooldown: wait 1.5s.');
-      const item = getItemById(itemId);
-      const buyer = String(buyerName || 'AnonViewer').trim().slice(0, 24);
-      const target = store.state.players.find(
-        (p) => p.handle.toLowerCase() === String(targetHandle || '').toLowerCase()
+  // --- Balanced 8-Item Viewer Companion Shop (Anti-P2W + Dam-Break Breaching!) ---
+  safeOn('viewerPurchase', async (p, ack) => {
+    const itemId = String(p.itemId ?? '');
+    const targetHandle = String(p.targetHandle ?? '');
+    const respond = (result) => {
+      const full = {
+        betaCredits: getSessionBetaCredits(socket),
+        ...result
+      };
+      if (ack) ack(full);
+      socket.emit('purchaseResult', full);
+    };
+
+    if (rateLimit('viewerPurchase', 1500)) {
+      socket.emit('toast', 'Shop cooldown: wait 1.5s.');
+      return respond({ ok: false, itemId, targetHandle, reason: 'Shop cooldown: wait 1.5s.' });
+    }
+
+    const item = getItemById(itemId);
+    const buyer = sanitizeText(p.buyerName ?? '', 24) || 'AnonViewer';
+    const target = store.state.players.find(
+      (pl) => pl.handle.toLowerCase() === targetHandle.toLowerCase()
+    );
+    if (!item || !target || !store.state.factions[target.faction_id]) {
+      return respond({ ok: false, itemId, targetHandle, reason: 'Invalid shop item or target.' });
+    }
+
+    const eff = item.effect;
+    const isMapTargeted = eff.type !== 'fund';
+    if (isMapTargeted && (target.role !== 'streamer' || target.x == null || target.y == null)) {
+      const reason = `${target.handle} must be a deployed streamer on the map for ${item.name}.`;
+      socket.emit('toast', reason);
+      return respond({ ok: false, itemId: item.id, targetHandle: target.handle, reason });
+    }
+
+    const isTargetLive = target.is_bot || target.presence === 'live';
+    if (item.requiresLive && !isTargetLive) {
+      const reason = `${target.handle} is RESTING (offline) — ${item.name} requires a LIVE target.`;
+      socket.emit('toast', reason);
+      return respond({ ok: false, itemId: item.id, targetHandle: target.handle, reason });
+    }
+
+    // Per-target item cooldown prevents whale spam-locking a single streamer
+    const now = Date.now();
+    const cdKey = `${target.id}:${item.id}`;
+    const cdUntil = targetItemCooldowns.get(cdKey) || 0;
+    if (now < cdUntil) {
+      const secs = Math.ceil((cdUntil - now) / 1000);
+      const reason = `${item.name} on ${target.handle} cooling down (${secs}s left).`;
+      socket.emit('toast', reason);
+      return respond({
+        ok: false,
+        itemId: item.id,
+        targetHandle: target.handle,
+        cooldownUntil: cdUntil,
+        reason
+      });
+    }
+
+    const tx = target.x != null ? Math.round(target.x) : null;
+    const ty = target.y != null ? Math.round(target.y) : null;
+
+    // Pre-validate emergency_wall placement sanity (cap, hub proximity, playable endpoints) BEFORE charging!
+    let plannedWall = null;
+    if (eff.type === 'wall' && tx != null && ty != null) {
+      const existingWalls = store.state.structures.filter(
+        (s) => s.factionId === target.faction_id && s.type === 'wall'
+      ).length;
+      if (existingWalls >= CONFIG.STRUCTURE_CAPS.wall) {
+        const reason = `Wall cap reached (${CONFIG.STRUCTURE_CAPS.wall}) for ${target.handle}'s faction.`;
+        socket.emit('toast', reason);
+        return respond({ ok: false, itemId: item.id, targetHandle: target.handle, reason });
+      }
+      const half = Math.floor((eff.length || 9) / 2);
+      let nx = 0;
+      let ny = -3;
+      const rivals = store.state.players.filter(
+        (pl) => pl.role === 'streamer' && pl.x != null && pl.faction_id !== target.faction_id
       );
-      if (!item || !target || !store.state.factions[target.faction_id]) return;
-
-      const adminBypass = isSocketAdmin(socket);
-      if (!adminBypass && socket.request.session) {
-        if (socket.request.session.betaCredits == null) socket.request.session.betaCredits = 200;
-        if (socket.request.session.betaCredits < item.price) {
-          return socket.emit(
-            'toast',
-            `Beta shop budget: $${socket.request.session.betaCredits} left (need $${item.price}).`
-          );
-        }
-        socket.request.session.betaCredits -= item.price;
-        socket.request.session.save();
+      if (rivals.length) {
+        rivals.sort((a, b) => Math.hypot(a.x - tx, a.y - ty) - Math.hypot(b.x - tx, b.y - ty));
+        const r = rivals[0];
+        const d = Math.hypot(r.x - tx, r.y - ty) || 1;
+        nx = Math.round(((r.x - tx) / d) * 3);
+        ny = Math.round(((r.y - ty) / d) * 3);
       }
-
-      const fac = store.state.factions[target.faction_id];
-      const eff = item.effect;
-      const isOffensive = item.category === 'offensive';
-
-      const chestCut = isOffensive ? 0 : Math.round(item.price * (item.warChestSplit || 0));
-      const poolCut = isOffensive ? item.price : Math.round(item.price * (item.prizePoolSplit || 0));
-      store.state.prizePool += poolCut;
-
-      if (eff.type === 'fund') {
-        await store.updateWarChest(fac.id, fac.war_chest + eff.amount);
-      } else if (chestCut > 0) {
-        await store.updateWarChest(fac.id, fac.war_chest + chestCut);
+      const px = -ny;
+      const py = nx;
+      const pLen = Math.hypot(px, py) || 1;
+      const rawX1 = Math.max(1, Math.min(sim.W - 2, Math.round(tx + nx - (px / pLen) * half)));
+      const rawY1 = Math.max(1, Math.min(sim.H - 2, Math.round(ty + ny - (py / pLen) * half)));
+      const rawX2 = Math.max(1, Math.min(sim.W - 2, Math.round(tx + nx + (px / pLen) * half)));
+      const rawY2 = Math.max(1, Math.min(sim.H - 2, Math.round(ty + ny + (py / pLen) * half)));
+      const p1 = sim.isPlayable(rawX1, rawY1) ? { x: rawX1, y: rawY1 } : sim.snapToPlayableLand(rawX1, rawY1);
+      const p2 = sim.isPlayable(rawX2, rawY2) ? { x: rawX2, y: rawY2 } : sim.snapToPlayableLand(rawX2, rawY2);
+      const midX = (p1.x + p2.x) / 2;
+      const midY = (p1.y + p2.y) / 2;
+      const nearHub = sim.hubs.some((h) => Math.hypot(h.x - midX, h.y - midY) <= 3);
+      if (nearHub) {
+        const reason = 'Cannot deploy Emergency Wall directly on top of a City Hub!';
+        socket.emit('toast', reason);
+        return respond({ ok: false, itemId: item.id, targetHandle: target.handle, reason });
       }
+      plannedWall = { x: p1.x, y: p1.y, x2: p2.x, y2: p2.y };
+    }
 
-      const tx = target.x != null ? Math.round(target.x) : null;
-      const ty = target.y != null ? Math.round(target.y) : null;
+    const adminBypass = isSocketAdmin(socket);
+    if (!adminBypass) {
+      const curCredits = getSessionBetaCredits(socket);
+      if (curCredits < item.price) {
+        const reason = `Beta shop budget: $${curCredits} left (need $${item.price}).`;
+        socket.emit('toast', reason);
+        return respond({ ok: false, itemId: item.id, targetHandle: target.handle, reason });
+      }
+      setSessionBetaCredits(socket, curCredits - item.price);
+    }
 
-      if (eff.type === 'speed') {
-        applySpeedModifier(target, eff.mult, eff.durationMs);
-      } else if (eff.type === 'surge' && tx != null) {
-        sim.applySurge(tx, ty, target.faction_id, eff.radius, eff.amount);
-      } else if (eff.type === 'wall' && tx != null) {
-        // Place a defensive tactical wall berm beside the streamer facing the nearest rival!
-        const half = Math.floor((eff.length || 9) / 2);
-        let nx = 0;
-        let ny = -3;
-        const rivals = store.state.players.filter(
-          (p) => p.role === 'streamer' && p.x != null && p.faction_id !== target.faction_id
-        );
-        if (rivals.length) {
-          rivals.sort((a, b) => Math.hypot(a.x - tx, a.y - ty) - Math.hypot(b.x - tx, b.y - ty));
-          const r = rivals[0];
-          const d = Math.hypot(r.x - tx, r.y - ty) || 1;
-          nx = Math.round(((r.x - tx) / d) * 3);
-          ny = Math.round(((r.y - ty) / d) * 3);
+    const nextCooldownUntil = item.cooldownMs ? now + item.cooldownMs : 0;
+    if (nextCooldownUntil) targetItemCooldowns.set(cdKey, nextCooldownUntil);
+
+    const fac = store.state.factions[target.faction_id];
+    const isOffensive = item.category === 'offensive';
+    const arePactAllies = (fa, fb) => diplomacy.arePactAllies(fa, fb, now);
+
+    const chestCut = isOffensive ? 0 : Math.round(item.price * (item.warChestSplit || 0));
+    const poolCut = isOffensive ? item.price : Math.round(item.price * (item.prizePoolSplit || 0));
+
+    await store.recordShopPurchase({
+      buyerName: buyer,
+      itemId: item.id,
+      itemName: item.name,
+      targetPlayerId: target.id,
+      targetHandle: target.handle,
+      factionId: fac.id,
+      price: item.price,
+      warChestCut: chestCut,
+      prizePoolCut: poolCut
+    });
+
+    if (eff.type === 'fund') {
+      await store.updateWarChest(fac.id, fac.war_chest + eff.amount);
+    } else if (chestCut > 0) {
+      await store.updateWarChest(fac.id, fac.war_chest + chestCut);
+    }
+
+    let extraMsg = '';
+    let effectKind = isOffensive ? 'blast' : 'boost';
+
+    if (eff.type === 'speed') {
+      applySpeedModifier(target, eff.mult, eff.durationMs, { cleanseEmp: Boolean(eff.cleanseEmp) });
+      if (isOffensive) target.combatLogoutUntil = now + CONFIG.COMBAT_LOGOUT_MS;
+    } else if (eff.type === 'surge' && tx != null) {
+      sim.applySurge(tx, ty, target.faction_id, eff.radius, eff.amount, {
+        arePactAllies,
+        respectHomeShield: true
+      });
+    } else if (eff.type === 'wall' && plannedWall) {
+      await store.addStructure({
+        type: 'wall',
+        x: plannedWall.x,
+        y: plannedWall.y,
+        x2: plannedWall.x2,
+        y2: plannedWall.y2,
+        factionId: target.faction_id,
+        ownerPlayerId: target.id
+      });
+    } else if (eff.type === 'shield_dome' && tx != null) {
+      await store.addStructure({
+        type: 'shield_dome',
+        x: tx,
+        y: ty,
+        factionId: target.faction_id,
+        ownerPlayerId: target.id,
+        expiresAt: now + (eff.durationMs || 45_000)
+      });
+    } else if (eff.type === 'structure' && tx != null) {
+      await store.addStructure({
+        type: eff.structureType,
+        x: tx,
+        y: ty,
+        factionId: target.faction_id,
+        ownerPlayerId: target.id
+      });
+    } else if (eff.type === 'bunker_buster' && tx != null) {
+      target.combatLogoutUntil = now + CONFIG.COMBAT_LOGOUT_MS;
+      sim.rebuildHomeShields(store.state);
+      const res = sim.breachAt(tx, ty, {
+        radius: eff.radius,
+        oozeDmg: eff.oozeDmg,
+        structDmg: eff.structDmg,
+        structures: store.state.structures,
+        defenderFactionId: target.faction_id
+      });
+
+      if (res.intercepted && res.interceptedDome) {
+        await store.removeStructureById(res.interceptedDome.id);
+        extraMsg += ' 🛡️ INTERCEPTED by Aegis Dome!';
+        effectKind = 'boost';
+      } else {
+        for (const bw of res.breachedWalls) {
+          await store.splitWallStructure(bw.wall, bw.stubs);
         }
-        // Perpendicular vector for the wall berm
-        const px = -ny;
-        const py = nx;
-        const pLen = Math.hypot(px, py) || 1;
-        const wx1 = Math.max(1, Math.min(sim.W - 2, Math.round(tx + nx - (px / pLen) * half)));
-        const wy1 = Math.max(1, Math.min(sim.H - 2, Math.round(ty + ny - (py / pLen) * half)));
-        const wx2 = Math.max(1, Math.min(sim.W - 2, Math.round(tx + nx + (px / pLen) * half)));
-        const wy2 = Math.max(1, Math.min(sim.H - 2, Math.round(ty + ny + (py / pLen) * half)));
-        await store.addStructure({
-          type: 'wall',
-          x: wx1,
-          y: wy1,
-          x2: wx2,
-          y2: wy2,
-          factionId: target.faction_id,
-          ownerPlayerId: target.id
-        });
-      } else if (eff.type === 'structure' && tx != null) {
-        await store.addStructure({
-          type: eff.structureType,
+        for (const ds of res.destroyedStructures) {
+          await store.removeStructureById(ds.id);
+        }
+        const killedJammers = ew.destroyJammersNear(tx, ty, eff.radius, target.faction_id);
+        if (killedJammers > 0) {
+          extraMsg += ' 📡 Signal Jammer knocked out!';
+        }
+        if (res.breachedWalls.length > 0) {
+          effectKind = 'wall_breach';
+          extraMsg += ` 💥 WALL BREACHED (${res.floodedCells} cells flooding)!`;
+          await store.logEvent('BREACH', `💥 WALL BREACH! ${buyer}'s Bunker Buster blew open ${target.handle}'s dam!`);
+          recordEventTimelapse('BREACH', `${buyer} breached ${target.handle}'s wall!`);
+        }
+      }
+    }
+
+    let capNote = '';
+    if (item.clashSwing) {
+      const nudge = combat.nudgeClashForPlayer(target.id, item.clashSwing, isOffensive, { isPaid: true });
+      if (nudge.capped) capNote = ' (Paid Clash Cap reached — chat decides!)';
+    }
+
+    const message = `${buyer} deployed ${item.name} on ${target.handle}!${extraMsg}${capNote} (+$${poolCut} Pool)`;
+    const playersById = new Map(store.state.players.map((pl) => [pl.id, pl]));
+    const sfx = isOffensive ? 'boom' : 'boost';
+
+    // Fog-safe effect & toast delivery: never leak jammed target (x, y) to enemy factions!
+    for (const [, sock] of io.sockets.sockets) {
+      const viewerFacId = getViewerFactionId(sock, playersById);
+      const targetJammed =
+        tx != null &&
+        ty != null &&
+        ew.isJammedForViewer(target.x, target.y, target.faction_id, viewerFacId, now);
+
+      if (!targetJammed && tx != null && ty != null) {
+        sock.emit('mapEffect', {
+          type: effectKind,
           x: tx,
           y: ty,
-          factionId: target.faction_id,
-          ownerPlayerId: target.id
+          radius: eff.radius || 5,
+          color: isOffensive ? '#f43f5e' : fac.color
         });
-      } else if (eff.type === 'blast' && tx != null) {
-        sim.applyBlast(tx, ty, eff.radius, eff.power);
-        if (eff.destroysStructures) {
-          await store.removeStructuresNear(tx, ty, eff.radius, null);
-        }
+        sock.emit('toast', {
+          message,
+          x: target.x,
+          y: target.y,
+          zoom: 6.4,
+          sfx
+        });
+      } else {
+        sock.emit('toast', { message, sfx });
       }
-
-      if (item.clashSwing) {
-        combat.nudgeClashForPlayer(target.id, item.clashSwing, isOffensive);
-      }
-
-      const message = `${buyer} deployed ${item.name} on ${target.handle}! (+$${poolCut} Prize Pool)`;
-      io.emit('overlayAlert', {
-        targetHandle: target.handle,
-        factionId: target.faction_id,
-        buyerName: buyer,
-        item: item.id,
-        message,
-        color: isOffensive ? '#ff2a6d' : fac.color
-      });
-      io.emit('toast', {
-        message,
-        x: target.x,
-        y: target.y,
-        zoom: 6.4,
-        sfx: isOffensive ? 'boom' : 'boost'
-      });
-      broadcastWorldMeta();
-    } catch (err) {
-      console.error('viewerPurchase error:', err);
     }
+
+    io.emit('overlayAlert', {
+      kind: isOffensive ? 'sabotage' : 'buff',
+      targetHandle: target.handle,
+      factionId: target.faction_id,
+      buyerName: buyer,
+      item: item.id,
+      message,
+      color: isOffensive ? '#ff2a6d' : fac.color
+    });
+
+    respond({
+      ok: true,
+      itemId: item.id,
+      targetHandle: target.handle,
+      cooldownUntil: nextCooldownUntil
+    });
+    broadcastWorldMeta();
   });
 
-  socket.on('disconnect', () => onlinePlayers.delete(socket.id));
+  socket.on('disconnect', () => {
+    try {
+      onlinePlayers.delete(socket.id);
+      if (troopers.leave(socket.id)) {
+        broadcastWorldMeta();
+      }
+    } catch (err) {
+      console.error('[Socket]', 'disconnect', err);
+    }
+  });
 });
 
 async function gracefulShutdown() {
   chatFuel.shutdown();
   try {
-    await store.saveSimSnapshot(sim.exportSnapshot());
-  } catch {
-    // ignore
+    await store.flushCheckpoint(sim, safezone, diplomacy);
+    await store.close();
+  } catch (err) {
+    console.error('Graceful shutdown error:', err.message);
   }
   process.exit(0);
 }
@@ -1098,16 +2588,93 @@ async function gracefulShutdown() {
 process.on('SIGINT', gracefulShutdown);
 process.on('SIGTERM', gracefulShutdown);
 
+// --- Safe Boot Order: Store -> Campaign/Map/Pacing -> Frontier -> Pacts -> Validate Coords -> Safezone -> Fluid Snapshot -> Chat Links -> Listen ---
 store
   .init()
   .then(async () => {
+    if (DEV_ADMIN_ENABLED) {
+      console.warn(
+        `[SECURITY WARNING] DEV_ADMIN is ACTIVE (NODE_ENV=${process.env.NODE_ENV || 'development'}). All sockets have admin privileges!`
+      );
+    }
+    if (USING_DEV_SESSION_SECRET) {
+      console.warn('[SECURITY WARNING] SESSION_SECRET is not set — using insecure development fallback secret!');
+    }
+
+    const camp = store.state.campaign;
+    applyPacingPreset(camp.pacing || CONFIG.PACING);
+    sim.loadMap(camp.mapId || CONFIG.MAP_PRESET, camp.frontierStage || 0);
+    evaluateFrontierExpansion(false);
+
+    if (camp.pactsJson) {
+      diplomacy.importPacts(camp.pactsJson);
+    }
+
+    // Validate & snap every loaded player's (x, y) onto valid playable frontier coordinates
+    for (const p of store.state.players) {
+      if (p.role !== 'streamer' || p.x == null || p.y == null) continue;
+      if (!Number.isFinite(p.x) || !Number.isFinite(p.y) || !sim.isPlayable(p.x, p.y)) {
+        const safePos =
+          Number.isFinite(p.x) && Number.isFinite(p.y)
+            ? sim.snapToPlayableLand(p.x, p.y)
+            : findPlayableSpawnCell();
+        await store.updatePlayerPos(p.id, safePos.x, safePos.y);
+      }
+    }
+
+    // Validate & snap every loaded structure's (x, y, x2, y2) onto valid playable frontier coordinates
+    for (const s of store.state.structures) {
+      const p1Valid = Number.isFinite(s.x) && Number.isFinite(s.y) && sim.isPlayable(s.x, s.y);
+      const p2Present = s.x2 != null || s.y2 != null;
+      const p2Valid =
+        !p2Present || (Number.isFinite(s.x2) && Number.isFinite(s.y2) && sim.isPlayable(s.x2, s.y2));
+      if (!p1Valid || !p2Valid) {
+        const safe1 =
+          Number.isFinite(s.x) && Number.isFinite(s.y)
+            ? sim.snapToPlayableLand(s.x, s.y)
+            : findPlayableSpawnCell();
+        let safeX2 = s.x2;
+        let safeY2 = s.y2;
+        if (p2Present) {
+          const safe2 =
+            Number.isFinite(s.x2) && Number.isFinite(s.y2)
+              ? sim.snapToPlayableLand(s.x2, s.y2)
+              : safe1;
+          safeX2 = safe2.x;
+          safeY2 = safe2.y;
+        }
+        await store.updateStructureCoords(s.id, safe1.x, safe1.y, safeX2, safeY2);
+      }
+    }
+
+    if (camp.safezoneJson) {
+      safezone.importState(camp.safezoneJson);
+    } else {
+      safezone.spawnNext(Date.now());
+    }
+
     const snap = await store.loadSimSnapshot();
     if (snap && sim.importSnapshot(snap)) {
-      console.log(`Restored long-term fluid snapshot (${snap.cells.length / 3} active goo cells).`);
+      console.log(`Restored long-term fluid snapshot (${snap.cellCount || (snap.cells?.length || 0) / 3} active goo cells).`);
     }
+
+    // Best-effort auto-reconnect of saved Twitch/Kick chat links on boot (non-fatal)
+    for (const p of store.state.players) {
+      if (p.role === 'streamer' && p.chat_platform && p.chat_channel) {
+        try {
+          chatFuel.connectChannel(p.id, p.chat_platform, p.chat_channel);
+        } catch (err) {
+          console.warn(`[Boot] Could not reconnect chat for ${p.handle}:`, err.message);
+        }
+      }
+    }
+
+    startSimulationLoop();
+
     server.listen(CONFIG.PORT, () => {
+      const frontier = sim.getFrontierPublic();
       console.log(
-        `Netwar Ground War (${sim.map.name} | ${CONFIG.PACING}) running at http://localhost:${CONFIG.PORT} [storage: ${
+        `Netwar Ground War (${sim.map.name} | ${CONFIG.PACING} | Day ${getCampaignDay()}/${camp.durationDays} | ${frontier.name}) running at http://localhost:${CONFIG.PORT} [storage: ${
           store.usePostgres ? 'Postgres' : 'Local JSON'
         }]`
       );

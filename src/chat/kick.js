@@ -2,17 +2,22 @@
 // Accepts either a numeric chatroom ID directly (e.g. "123456") OR a channel slug (resolved via Kick API).
 const DEFAULT_PUSHER_KEY = process.env.KICK_PUSHER_KEY || '32cbd69e4b950bf97679';
 const DEFAULT_PUSHER_CLUSTER = process.env.KICK_PUSHER_CLUSTER || 'us2';
+export const KICK_SLUG_RE = /^(\d{1,12}|[a-z0-9_-]{1,32})$/;
+const MAX_RETRIES = 12;
 
 async function resolveKickChatroomId(input) {
-  const clean = String(input || '').trim();
-  if (/^\d+$/.test(clean)) return clean;
+  const clean = String(input || '').trim().toLowerCase();
+  if (!KICK_SLUG_RE.test(clean)) {
+    throw new Error('Invalid Kick channel slug or numeric chatroom ID.');
+  }
+  if (/^\d{1,12}$/.test(clean)) return clean;
 
-  const slug = clean.toLowerCase();
-  const res = await fetch(`https://kick.com/api/v2/channels/${encodeURIComponent(slug)}`, {
+  const res = await fetch(`https://kick.com/api/v2/channels/${encodeURIComponent(clean)}`, {
     headers: {
       Accept: 'application/json',
       'User-Agent': 'Mozilla/5.0 (compatible; NetwarCTF/1.0)'
-    }
+    },
+    signal: AbortSignal.timeout(10_000)
   });
   if (!res.ok) {
     throw new Error(
@@ -21,30 +26,52 @@ async function resolveKickChatroomId(input) {
   }
   const data = await res.json();
   const id = data?.chatroom?.id;
-  if (!id) throw new Error(`Could not find chatroom.id for Kick channel "${slug}".`);
+  if (!id) throw new Error(`Could not find chatroom.id for Kick channel "${clean}".`);
   return String(id);
 }
 
 export class KickChatAdapter {
   constructor(channelOrId, onMessage, onStatus) {
     this.platform = 'kick';
-    this.input = String(channelOrId || '').trim();
+    this.input = String(channelOrId || '').trim().toLowerCase();
     this.chatroomId = null;
     this.onMessage = onMessage;
     this.onStatus = onStatus;
     this.ws = null;
     this.closed = false;
     this.reconnectTimer = null;
+    this.retryCount = 0;
+  }
+
+  _scheduleReconnect() {
+    if (this.closed) return;
+    if (this.retryCount >= MAX_RETRIES) {
+      if (this.onStatus) {
+        this.onStatus({ connected: false, info: `Kick (${this.input}) stopped reconnecting after ${MAX_RETRIES} attempts.` });
+      }
+      return;
+    }
+    const delay = Math.min(60_000, 5_000 * Math.pow(2, this.retryCount));
+    this.retryCount++;
+    clearTimeout(this.reconnectTimer);
+    this.reconnectTimer = setTimeout(() => this.connect(), delay);
   }
 
   async connect() {
-    if (!this.input || this.closed) return;
+    if (this.closed) return;
+    if (!KICK_SLUG_RE.test(this.input)) {
+      if (this.onStatus) this.onStatus({ connected: false, info: 'Invalid Kick channel slug or numeric chatroom ID.' });
+      return;
+    }
     try {
       this.chatroomId = await resolveKickChatroomId(this.input);
     } catch (err) {
+      if (this.closed) return;
       if (this.onStatus) this.onStatus({ connected: false, info: err.message });
       return;
     }
+
+    if (this.closed) return;
 
     const url = `wss://ws-${DEFAULT_PUSHER_CLUSTER}.pusher.com/app/${DEFAULT_PUSHER_KEY}?protocol=7&client=js&version=8.4.0&flash=false`;
     try {
@@ -52,6 +79,11 @@ export class KickChatAdapter {
       this.ws = ws;
 
       ws.addEventListener('open', () => {
+        if (this.closed) {
+          try { ws.close(); } catch {}
+          return;
+        }
+        this.retryCount = 0;
         ws.send(
           JSON.stringify({
             event: 'pusher:subscribe',
@@ -90,9 +122,7 @@ export class KickChatAdapter {
 
       ws.addEventListener('close', () => {
         if (this.onStatus) this.onStatus({ connected: false, info: `Kick chatroom ${this.chatroomId} disconnected` });
-        if (!this.closed) {
-          this.reconnectTimer = setTimeout(() => this.connect(), 5000);
-        }
+        this._scheduleReconnect();
       });
 
       ws.addEventListener('error', () => {
@@ -100,6 +130,7 @@ export class KickChatAdapter {
       });
     } catch (err) {
       if (this.onStatus) this.onStatus({ connected: false, info: err.message });
+      this._scheduleReconnect();
     }
   }
 

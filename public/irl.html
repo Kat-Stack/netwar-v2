@@ -3,107 +3,445 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Netwar // IRL GPS Companion</title>
+  <title>Netwar // Mobile IRL GPS Companion</title>
   <style>
-    * { box-sizing: border-box; margin: 0; padding: 0; font-family: system-ui, sans-serif; }
-    body { background: #060a12; color: #e2e8f0; padding: 18px; max-width: 520px; margin: 0 auto; display: flex; flex-direction: column; gap: 14px; }
-    h1 { font-size: 18px; letter-spacing: 0.06em; text-transform: uppercase; color: #fbbf24; }
-    .card { background: #0f172a; border: 1px solid #1e293b; border-radius: 12px; padding: 15px; display: flex; flex-direction: column; gap: 10px; }
-    .row { display: flex; justify-content: space-between; align-items: center; gap: 10px; font-size: 13px; }
-    button { background: #0284c7; color: #fff; border: none; padding: 11px 14px; border-radius: 8px; font-weight: 700; cursor: pointer; font-size: 14px; }
-    button.active { background: #16a34a; }
-    button.sec { background: #1e293b; border: 1px solid #334155; font-size: 12px; padding: 8px 10px; }
-    .city-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
-    .hint { font-size: 12px; color: #94a3b8; line-height: 1.4; }
-    .pill { padding: 4px 10px; border-radius: 999px; font-size: 12px; font-weight: 700; background: #1e293b; color: #fbbf24; }
-    label { display: flex; align-items: center; gap: 8px; font-size: 13px; cursor: pointer; }
+    * { box-sizing: border-box; margin: 0; padding: 0; font-family: 'Inter', system-ui, -apple-system, sans-serif; }
+    body {
+      background: #060a12;
+      color: #e2e8f0;
+      padding: 18px 16px 36px;
+      max-width: 480px;
+      margin: 0 auto;
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+
+    header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 10px;
+    }
+    h1 {
+      font-size: 16px;
+      font-weight: 900;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      color: #fbbf24;
+    }
+    .back-link {
+      color: #38bdf8;
+      text-decoration: none;
+      font-size: 13px;
+      font-weight: 700;
+      padding: 6px 10px;
+      border-radius: 8px;
+      background: #0f172a;
+      border: 1px solid #1e293b;
+    }
+
+    .card {
+      background: #0d1526;
+      border: 1px solid #1e293b;
+      border-radius: 14px;
+      padding: 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 13px;
+    }
+    .identity {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 10px;
+    }
+    .handle {
+      font-size: 18px;
+      font-weight: 900;
+      color: #f8fafc;
+    }
+    .boost-pill {
+      padding: 5px 11px;
+      border-radius: 999px;
+      font-size: 12px;
+      font-weight: 800;
+      background: rgba(251, 191, 36, 0.16);
+      border: 1px solid rgba(251, 191, 36, 0.5);
+      color: #fde68a;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .frontier-banner {
+      display: flex;
+      align-items: center;
+      gap: 9px;
+      padding: 10px 12px;
+      border-radius: 10px;
+      font-size: 12.5px;
+      font-weight: 800;
+      background: #111c33;
+      border: 1px solid #263550;
+      color: #94a3b8;
+    }
+    .frontier-banner.inside {
+      background: rgba(22, 163, 74, 0.15);
+      border-color: rgba(74, 222, 128, 0.55);
+      color: #86efac;
+    }
+    .frontier-banner.outside {
+      background: rgba(245, 158, 11, 0.15);
+      border-color: rgba(251, 191, 36, 0.55);
+      color: #fde68a;
+    }
+    .frontier-banner.error {
+      background: rgba(244, 63, 94, 0.15);
+      border-color: rgba(244, 63, 94, 0.55);
+      color: #fda4af;
+    }
+
+    .march-banner {
+      display: none;
+      align-items: center;
+      gap: 9px;
+      padding: 10px 12px;
+      border-radius: 10px;
+      font-size: 12px;
+      font-weight: 800;
+      line-height: 1.4;
+      background: linear-gradient(135deg, rgba(245, 158, 11, 0.16), rgba(14, 165, 233, 0.16));
+      border: 1px solid rgba(56, 189, 248, 0.55);
+      color: #e0f2fe;
+    }
+
+    #gps-btn {
+      width: 100%;
+      padding: 16px 18px;
+      border: none;
+      border-radius: 12px;
+      font-size: 16px;
+      font-weight: 900;
+      letter-spacing: 0.02em;
+      color: #fff;
+      background: linear-gradient(135deg, #0284c7, #2563eb);
+      cursor: pointer;
+      box-shadow: 0 8px 22px rgba(2, 132, 199, 0.35);
+      transition: transform 0.1s, filter 0.15s;
+    }
+    #gps-btn:active { transform: scale(0.98); }
+    #gps-btn.active {
+      background: linear-gradient(135deg, #16a34a, #059669);
+      box-shadow: 0 8px 22px rgba(22, 163, 74, 0.35);
+    }
+
+    .toggle-row {
+      display: flex;
+      align-items: flex-start;
+      gap: 10px;
+      font-size: 12.5px;
+      color: #cbd5e1;
+      line-height: 1.4;
+      cursor: pointer;
+      padding: 10px 12px;
+      border-radius: 10px;
+      background: #111b2e;
+      border: 1px solid #1e293b;
+    }
+    .toggle-row input {
+      margin-top: 2px;
+      width: 16px;
+      height: 16px;
+      accent-color: #38bdf8;
+    }
+
+    .telemetry {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 8px;
+    }
+    .stat {
+      background: #111b2e;
+      border: 1px solid #1e293b;
+      border-radius: 9px;
+      padding: 8px;
+      text-align: center;
+    }
+    .stat-k {
+      display: block;
+      font-size: 10px;
+      font-weight: 800;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      color: #64748b;
+    }
+    .stat-v {
+      display: block;
+      margin-top: 2px;
+      font-size: 13px;
+      font-weight: 800;
+      color: #f8fafc;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .hint {
+      font-size: 12px;
+      color: #94a3b8;
+      line-height: 1.45;
+    }
+
+    /* Collapsible Desktop Test Pings */
+    details {
+      background: #0b1220;
+      border: 1px solid #1e293b;
+      border-radius: 12px;
+      padding: 12px 14px;
+    }
+    summary {
+      font-size: 12.5px;
+      font-weight: 800;
+      color: #94a3b8;
+      cursor: pointer;
+      user-select: none;
+    }
+    summary:hover { color: #e2e8f0; }
+    .dev-body {
+      margin-top: 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .city-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 8px;
+    }
+    button.sec {
+      background: #162238;
+      color: #e2e8f0;
+      border: 1px solid #2b3c5a;
+      border-radius: 8px;
+      padding: 9px 10px;
+      font-size: 12px;
+      font-weight: 700;
+      cursor: pointer;
+    }
+    button.sec:hover { border-color: #38bdf8; }
+    button.sec.danger {
+      width: 100%;
+      background: rgba(190, 18, 60, 0.18);
+      border-color: rgba(244, 63, 94, 0.5);
+      color: #fecdd3;
+      padding: 11px 12px;
+      font-size: 13px;
+      font-weight: 800;
+    }
+    button.sec.danger:hover {
+      background: rgba(190, 18, 60, 0.3);
+      border-color: #fb7185;
+    }
+
+    #toast {
+      position: fixed;
+      bottom: 20px;
+      left: 50%;
+      transform: translateX(-50%);
+      background: rgba(15, 23, 42, 0.97);
+      border: 1.5px solid #38bdf8;
+      color: #f8fafc;
+      padding: 10px 16px;
+      border-radius: 10px;
+      font-size: 12.5px;
+      font-weight: 700;
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 0.25s;
+      z-index: 50;
+      max-width: 92vw;
+      text-align: center;
+      box-shadow: 0 10px 28px rgba(0, 0, 0, 0.65);
+    }
+    #toast.show { opacity: 1; }
   </style>
 </head>
 <body>
-  <div class="row">
-    <h1>IRL GPS Companion</h1>
-    <a href="/" style="color:#38bdf8; text-decoration:none; font-size:13px;">&larr; Map</a>
-  </div>
+  <header>
+    <h1>&#x1F4E1; IRL GPS Companion</h1>
+    <a href="/" class="back-link">&larr; War Map</a>
+  </header>
 
-  <div class="card">
-    <div class="row">
-      <strong id="irl-handle" style="font-size:16px;">—</strong>
-      <span class="pill" id="irl-boost">Signal: 1.0x</span>
+  <section class="card">
+    <div class="identity">
+      <strong class="handle" id="irl-handle">—</strong>
+      <span class="boost-pill" id="irl-boost">Signal: 1.0x</span>
     </div>
-    <div class="hint">
-      Linking live GPS gives you an immediate <strong>1.35x IRL Signal Boost</strong> (scaling up to
-      <strong>2.0x</strong> while moving IRL!). Coordinates automatically snap to coarse grid cells to
-      protect exact street-level privacy.
+
+    <div class="frontier-banner" id="frontier-status">
+      &#x1F5FA;&#xFE0F; Waiting for GPS ping...
     </div>
-    <label>
+
+    <div class="march-banner" id="march-banner"></div>
+
+    <button id="gps-btn">&#x1F4CD; Start Live IRL GPS</button>
+    <button type="button" id="disable-irl-btn" class="sec danger" style="display:none;">&#x1F50C; Disable IRL Mode</button>
+
+    <label class="toggle-row">
       <input type="checkbox" id="hybrid-toggle" />
-      <span><strong>Hybrid Avatar Mode</strong> (keep IRL boost from walking, but pilot map node freely)</span>
+      <span>
+        <strong>Hybrid Avatar Mode</strong> &mdash; keep your IRL walking boost while piloting your node freely on the map.
+      </span>
     </label>
-    <button id="gps-btn">Start Live IRL GPS Tracking</button>
-    <div class="hint" id="gps-status">GPS inactive.</div>
-  </div>
 
-  <div class="card">
-    <div class="row"><strong>Simulate IRL Ping (Desktop Testing)</strong></div>
-    <div class="hint">Test IRL GPS projection across North &amp; South America right from your laptop:</div>
-    <div class="city-grid">
-      <button class="sec" data-lat="40.71" data-lng="-74.00">NYC (40.7, -74.0)</button>
-      <button class="sec" data-lat="34.05" data-lng="-118.24">LA (34.0, -118.2)</button>
-      <button class="sec" data-lat="30.26" data-lng="-97.74">Austin (30.3, -97.7)</button>
-      <button class="sec" data-lat="25.76" data-lng="-80.19">Miami (25.8, -80.2)</button>
-      <button class="sec" data-lat="19.43" data-lng="-99.13">Mexico City</button>
-      <button class="sec" data-lat="4.71" data-lng="-74.07">Bogotá</button>
-      <button class="sec" data-lat="-23.55" data-lng="-46.63">São Paulo</button>
-      <button class="sec" data-lat="-34.60" data-lng="-58.38">Buenos Aires</button>
+    <div class="telemetry">
+      <div class="stat">
+        <span class="stat-k">Grid Cell</span>
+        <span class="stat-v" id="stat-grid">—</span>
+      </div>
+      <div class="stat">
+        <span class="stat-k">Moved</span>
+        <span class="stat-v" id="stat-moved">0m</span>
+      </div>
+      <div class="stat">
+        <span class="stat-k">Mode</span>
+        <span class="stat-v" id="stat-mode">Standby</span>
+      </div>
     </div>
-  </div>
+
+    <p class="hint" id="gps-status">
+      Optional IRL walking bonus: <strong>1.1x</strong> signal base, scaling up to <strong>1.35x</strong> while moving. Uses street-level continuous tracking (~150m privacy fuzz) — your avatar marches smoothly toward your GPS pin without teleporting.
+    </p>
+  </section>
+
+  <details>
+    <summary>Desktop Test Pings (Dev)</summary>
+    <div class="dev-body">
+      <p class="hint">Simulate GPS pings from desktop to test Frontier lock, Slow-March &amp; Hybrid Boost behavior:</p>
+      <div class="city-grid">
+        <button type="button" class="sec" data-lat="40.71" data-lng="-74.00">NYC (40.7, -74.0)</button>
+        <button type="button" class="sec" data-lat="38.907" data-lng="-77.037">Washington DC (38.9, -77.0)</button>
+        <button type="button" class="sec" data-lat="39.953" data-lng="-75.165">Philadelphia (40.0, -75.2)</button>
+        <button type="button" class="sec" data-lat="42.360" data-lng="-71.059">Boston (42.4, -71.1)</button>
+        <button type="button" class="sec" data-lat="34.05" data-lng="-118.24">LA (34.0, -118.2)</button>
+        <button type="button" class="sec" data-lat="30.26" data-lng="-97.74">Austin (30.3, -97.7)</button>
+        <button type="button" class="sec" data-lat="25.76" data-lng="-80.19">Miami (25.8, -80.2)</button>
+        <button type="button" class="sec" data-lat="41.88" data-lng="-87.63">Chicago (41.9, -87.6)</button>
+        <button type="button" class="sec" data-lat="39.74" data-lng="-104.99">Denver (39.7, -105.0)</button>
+        <button type="button" class="sec" data-lat="19.43" data-lng="-99.13">Mexico City</button>
+        <button type="button" class="sec" data-lat="-23.55" data-lng="-46.63">São Paulo</button>
+      </div>
+    </div>
+  </details>
+
+  <div id="toast"></div>
 
   <script src="/socket.io/socket.io.js"></script>
-  <script>
+  <script type="module">
+    import { escapeHtml } from '/js/escape.js';
+
     const socket = io();
     const handle = decodeURIComponent(window.location.pathname.split('/').pop() || '');
+    const token = new URLSearchParams(window.location.search).get('token') || undefined;
     document.getElementById('irl-handle').textContent = handle || 'Unknown Handle';
 
     let watchId = null;
+    let lastFix = null;
+    let irlActive = false;
+
     const statusEl = document.getElementById('gps-status');
+    const frontierEl = document.getElementById('frontier-status');
+    const marchBanner = document.getElementById('march-banner');
     const boostEl = document.getElementById('irl-boost');
     const gpsBtn = document.getElementById('gps-btn');
+    const disableIrlBtn = document.getElementById('disable-irl-btn');
     const hybridToggle = document.getElementById('hybrid-toggle');
+    const statGrid = document.getElementById('stat-grid');
+    const statMoved = document.getElementById('stat-moved');
+    const statMode = document.getElementById('stat-mode');
+
+    function showToast(msg) {
+      const box = document.getElementById('toast');
+      box.textContent = msg;
+      box.classList.add('show');
+      clearTimeout(box._t);
+      box._t = setTimeout(() => box.classList.remove('show'), 3200);
+    }
+
+    function resetGpsButton() {
+      if (watchId != null && navigator.geolocation) {
+        navigator.geolocation.clearWatch(watchId);
+      }
+      watchId = null;
+      gpsBtn.textContent = '📍 Start Live IRL GPS';
+      gpsBtn.classList.remove('active');
+    }
+
+    function hideMarchBanner() {
+      marchBanner.style.display = 'none';
+      marchBanner.textContent = '';
+    }
+
+    function disableIrlMode() {
+      resetGpsButton();
+      lastFix = null;
+      irlActive = false;
+      disableIrlBtn.style.display = 'none';
+      socket.emit('disableIrl', token ? { handle, token } : { handle });
+      boostEl.textContent = 'Signal: 1.0x';
+      frontierEl.className = 'frontier-banner';
+      frontierEl.innerHTML = '&#x1F5FA;&#xFE0F; IRL GPS OFF &mdash; virtual piloting active';
+      hideMarchBanner();
+      statMode.textContent = 'Virtual';
+      statusEl.textContent = 'GPS OFF — piloting virtually (turn back ON anytime to slow-march to your GPS).';
+    }
 
     function sendCoords(lat, lng) {
-      socket.emit('irlLocation', {
+      lastFix = { lat, lng };
+      const payload = {
         handle,
         lat,
         lng,
         hybridAvatar: hybridToggle.checked
-      });
+      };
+      if (token) payload.token = token;
+      socket.emit('irlLocation', payload);
     }
+
+    hybridToggle.onchange = () => {
+      if (lastFix) {
+        sendCoords(lastFix.lat, lastFix.lng);
+      }
+    };
 
     gpsBtn.onclick = () => {
       if (watchId != null) {
-        navigator.geolocation.clearWatch(watchId);
-        watchId = null;
-        gpsBtn.textContent = 'Start Live IRL GPS Tracking';
-        gpsBtn.classList.remove('active');
-        statusEl.textContent = 'GPS tracking paused.';
+        disableIrlMode();
         return;
       }
       if (!navigator.geolocation) {
-        statusEl.textContent = 'Geolocation not supported in this browser.';
+        frontierEl.className = 'frontier-banner error';
+        frontierEl.textContent = '⚠️ Geolocation is not supported in this browser.';
         return;
       }
-      gpsBtn.textContent = 'Stop IRL GPS Tracking';
+      gpsBtn.textContent = '🛑 Stop Live IRL GPS';
       gpsBtn.classList.add('active');
-      statusEl.textContent = 'Requesting GPS lock...';
+      statMode.textContent = 'Locking...';
+      statusEl.textContent = 'Requesting high-accuracy street-level GPS lock (~150m privacy fuzz)...';
       watchId = navigator.geolocation.watchPosition(
         (pos) => {
           sendCoords(pos.coords.latitude, pos.coords.longitude);
         },
         (err) => {
-          statusEl.textContent = `GPS error: ${err.message}`;
+          resetGpsButton();
+          hideMarchBanner();
+          statMode.textContent = err && err.code === 1 ? 'Denied' : 'Error';
+          frontierEl.className = 'frontier-banner error';
+          frontierEl.textContent = `⚠️ GPS error: ${err?.message || 'Permission denied or unavailable.'}`;
         },
-        { enableHighAccuracy: false, maximumAge: 5000, timeout: 10000 }
+        { enableHighAccuracy: true, maximumAge: 5000, timeout: 10000 }
       );
+    };
+
+    disableIrlBtn.onclick = () => {
+      disableIrlMode();
     };
 
     document.querySelectorAll('button[data-lat]').forEach((btn) => {
@@ -114,15 +452,58 @@
       };
     });
 
+    socket.on('toast', (payload) => {
+      const msg = payload && typeof payload === 'object' ? payload.message : payload;
+      if (msg) showToast(msg);
+    });
+
     socket.on('irlAck', (res) => {
-      if (!res.ok) {
-        statusEl.textContent = res.reason || 'Could not update IRL GPS.';
+      if (!res || !res.ok) {
+        frontierEl.className = 'frontier-banner error';
+        frontierEl.textContent = `⚠️ ${res?.reason || 'Could not update IRL GPS.'}`;
+        hideMarchBanner();
         return;
       }
+
+      irlActive = true;
+      disableIrlBtn.style.display = 'block';
+
+      const fx = Number.isFinite(Number(res.x)) ? Number(res.x).toFixed(1) : '—';
+      const fy = Number.isFinite(Number(res.y)) ? Number(res.y).toFixed(1) : '—';
+
       boostEl.textContent = `Signal: ${res.irlBoost}x`;
-      statusEl.textContent = `Synced to grid (${res.x}, ${res.y}) • Moved ~${res.movedMeters}m • ${
-        res.inBounds ? 'In Theater' : 'Outside Map (Hybrid Boost active)'
-      }`;
+      statGrid.textContent = `(${fx}, ${fy})`;
+      statMoved.textContent = `${Math.round(Number(res.movedMeters || 0))}m`;
+      statMode.textContent = res.hybridAvatar ? 'Hybrid' : 'Direct GPS';
+
+      if (res.inFrontier) {
+        frontierEl.className = 'frontier-banner inside';
+        frontierEl.innerHTML = '&#x2705; Inside Active Frontier';
+      } else {
+        frontierEl.className = 'frontier-banner outside';
+        frontierEl.innerHTML = '&#x26A1; Outside Locked Frontier &mdash; Hybrid Boost Active!';
+      }
+
+      const cells = Number(res.marchingDistanceCells) || 0;
+      if (cells > 2) {
+        const miles =
+          res.marchingDistanceMiles != null
+            ? Math.round(Number(res.marchingDistanceMiles))
+            : Math.round(cells * 10);
+        const cellsDisplay = Number.isInteger(cells) ? String(cells) : cells.toFixed(1);
+        marchBanner.textContent = `🚶 Slow-marching ~${miles} mi (${cellsDisplay} cells) toward your GPS pin — no teleporting!`;
+        marchBanner.style.display = 'flex';
+      } else {
+        hideMarchBanner();
+      }
+
+      statusEl.innerHTML = res.inFrontier
+        ? `Synced to grid <strong>(${escapeHtml(fx)}, ${escapeHtml(fy)})</strong> &bull; ${
+            res.hybridAvatar ? 'Hybrid Avatar piloting enabled' : 'Street-level continuous tracking (~150m privacy fuzz)'
+          }.`
+        : `Coordinates sit outside the current Stormwall (${
+            res.inBounds ? 'Locked Sector' : 'Outside Map'
+          }) &mdash; your <strong>${escapeHtml(res.irlBoost)}x IRL Boost</strong> stays active in Hybrid Avatar mode!`;
     });
   </script>
 </body>

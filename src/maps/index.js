@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { PNG } from 'pngjs';
 import { feature } from 'topojson-client';
 import { US_MAP } from './us.js';
+import { CORRIDOR_MAP } from './corridor.js';
 import { AMERICAS_MAP } from './americas.js';
 
 const require = createRequire(import.meta.url);
@@ -12,6 +13,7 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
 const PRESETS = {
   us: US_MAP,
+  corridor: CORRIDOR_MAP,
   americas: AMERICAS_MAP
 };
 
@@ -125,10 +127,10 @@ function ridgeHeight(lng, lat, { lat1, lng1, lat2, lng2, height, widthDeg }) {
   return height * Math.exp(-distSq / (2 * widthDeg * widthDeg));
 }
 
-function snapToNearestLand(x, y, W, H, land) {
+function snapToMask(x, y, W, H, mask) {
   const cx = Math.max(1, Math.min(W - 2, Math.round(x)));
   const cy = Math.max(1, Math.min(H - 2, Math.round(y)));
-  if (land[cy * W + cx]) return { x: cx, y: cy };
+  if (mask[cy * W + cx]) return { x: cx, y: cy };
   for (let r = 1; r < Math.max(W, H); r++) {
     for (let dy = -r; dy <= r; dy++) {
       for (let dx = -r; dx <= r; dx++) {
@@ -136,7 +138,7 @@ function snapToNearestLand(x, y, W, H, land) {
         const nx = cx + dx;
         const ny = cy + dy;
         if (nx < 1 || nx >= W - 1 || ny < 1 || ny >= H - 1) continue;
-        if (land[ny * W + nx]) return { x: nx, y: ny };
+        if (mask[ny * W + nx]) return { x: nx, y: ny };
       }
     }
   }
@@ -152,18 +154,17 @@ export function listMapPresets() {
   }));
 }
 
-export function buildMap(presetId = 'americas') {
-  const preset = PRESETS[presetId] || PRESETS.americas;
+export function buildMap(presetId = 'us') {
+  const preset = PRESETS[presetId] || PRESETS.us;
   if (MAP_CACHE.has(preset.id)) {
     const cached = MAP_CACHE.get(preset.id);
-    // Return fresh hub ownership array while reusing immutable terrain/land buffers
     return {
       ...cached,
-      hubs: cached.hubs.map((h) => ({ ...h, ownerFactionId: 0 }))
+      hubs: cached.hubs.map((h) => ({ ...h, ownerFactionId: 0, unlocked: true }))
     };
   }
 
-  const { W, H, bounds, defaultView } = preset;
+  const { W, H, bounds, defaultView, regions = [] } = preset;
   const SIZE = W * H;
   const minMercY = latToMercY(bounds.minLat);
   const maxMercY = latToMercY(bounds.maxLat);
@@ -178,7 +179,19 @@ export function buildMap(presetId = 'americas') {
     return { lng, lat };
   }
 
-  // Optional custom DEM PNG at assets/<presetId>_dem.png
+  function rawLatLngToGrid(lat, lng) {
+    const nx = (lng - bounds.minLng) / (bounds.maxLng - bounds.minLng);
+    const my = latToMercY(lat);
+    const ny = (maxMercY - my) / (maxMercY - minMercY);
+    const inBounds = nx >= 0 && nx <= 1 && ny >= 0 && ny <= 1;
+    // Continuous sub-cell coordinates (~50m street-level precision!) + integer grid cell
+    const fx = Math.max(1, Math.min(W - 2, nx * W - 0.5));
+    const fy = Math.max(1, Math.min(H - 2, ny * H - 0.5));
+    const gx = Math.max(1, Math.min(W - 2, Math.floor(nx * W)));
+    const gy = Math.max(1, Math.min(H - 2, Math.floor(ny * H)));
+    return { x: gx, y: gy, fx, fy, inBounds };
+  }
+
   const demPath = path.join(__dirname, '..', '..', 'assets', `${preset.id}_dem.png`);
   let loadedDEM = false;
 
@@ -210,7 +223,6 @@ export function buildMap(presetId = 'americas') {
 
   if (!loadedDEM) {
     const allPolys = getNaturalEarthLandPolygons();
-    // Filter polygons overlapping this map's bounding box for fast rasterization
     const relevantPolys = allPolys.filter(
       (p) =>
         p.maxLng >= bounds.minLng &&
@@ -242,29 +254,54 @@ export function buildMap(presetId = 'americas') {
   }
 
   function latLngToGrid(lat, lng, fuzzCells = 1) {
-    const nx = (lng - bounds.minLng) / (bounds.maxLng - bounds.minLng);
-    const my = latToMercY(lat);
-    const ny = (maxMercY - my) / (maxMercY - minMercY);
-    const inBounds = nx >= 0 && nx <= 1 && ny >= 0 && ny <= 1;
-
-    let gx = Math.max(1, Math.min(W - 2, Math.floor(nx * W)));
-    let gy = Math.max(1, Math.min(H - 2, Math.floor(ny * H)));
+    const raw = rawLatLngToGrid(lat, lng);
+    let gx = raw.x;
+    let gy = raw.y;
     if (fuzzCells > 1) {
       gx = Math.max(1, Math.min(W - 2, Math.round(gx / fuzzCells) * fuzzCells));
       gy = Math.max(1, Math.min(H - 2, Math.round(gy / fuzzCells) * fuzzCells));
     }
-    const snapped = snapToNearestLand(gx, gy, W, H, land);
-    return { ...snapped, inBounds };
+    const snapped = snapToMask(gx, gy, W, H, land);
+    return { ...snapped, inBounds: raw.inBounds };
   }
 
-  // Project each real-world City Hub onto exact grid cell & keep its true lat/lng
+  /**
+   * Street-level continuous grid projection for smooth IRL GPS & Ground POV marching!
+   * Applies ~150m privacy fuzz (0.0014 deg) instead of coarse 10-mile integer jumps so players
+   * visibly walk block-by-block down real streets without exposing exact house numbers.
+   */
+  function latLngToGridFloat(lat, lng, privacyFuzzDeg = 0.0014) {
+    const fLat = privacyFuzzDeg > 0 ? Math.round(lat / privacyFuzzDeg) * privacyFuzzDeg : lat;
+    const fLng = privacyFuzzDeg > 0 ? Math.round(lng / privacyFuzzDeg) * privacyFuzzDeg : lng;
+    const raw = rawLatLngToGrid(fLat, fLng);
+    const onLand = Boolean(land[Math.round(raw.fy) * W + Math.round(raw.fx)]);
+    if (onLand) {
+      return { x: Number(raw.fx.toFixed(4)), y: Number(raw.fy.toFixed(4)), inBounds: raw.inBounds };
+    }
+    const snapped = snapToMask(raw.x, raw.y, W, H, land);
+    return { x: snapped.x, y: snapped.y, inBounds: raw.inBounds };
+  }
+
   const hubs = preset.hubs.map((h) => {
     const pos = latLngToGrid(h.lat, h.lng, 1);
     return {
       ...h,
       x: pos.x,
       y: pos.y,
-      ownerFactionId: 0
+      ownerFactionId: 0,
+      unlocked: true
+    };
+  });
+
+  // Project frontier stage centers onto grid coordinates
+  const frontierStages = (preset.frontierStages || [
+    { name: 'Full Theater', minDay: 1, minStreamers: 0, lat: defaultView.center[1], lng: defaultView.center[0], rx: W, ry: H, fullMap: true }
+  ]).map((st) => {
+    const c = rawLatLngToGrid(st.lat, st.lng);
+    return {
+      ...st,
+      cx: c.x,
+      cy: c.y
     };
   });
 
@@ -279,18 +316,22 @@ export function buildMap(presetId = 'americas') {
     SIZE,
     bounds,
     defaultView,
+    regions,
+    frontierStages,
     land,
     terrain,
     hubs,
     totalLandCells: Math.max(1, totalLandCells),
     latLngToGrid,
+    latLngToGridFloat,
     gridToLngLat,
-    snapToNearestLand: (x, y) => snapToNearestLand(x, y, W, H, land)
+    snapToNearestLand: (x, y) => snapToMask(x, y, W, H, land),
+    snapToMask: (x, y, mask) => snapToMask(x, y, W, H, mask)
   };
 
   MAP_CACHE.set(preset.id, built);
   return {
     ...built,
-    hubs: built.hubs.map((h) => ({ ...h, ownerFactionId: 0 }))
+    hubs: built.hubs.map((h) => ({ ...h, ownerFactionId: 0, unlocked: true }))
   };
 }

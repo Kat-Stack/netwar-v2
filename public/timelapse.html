@@ -2,128 +2,793 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
-  <title>Netwar // Match Timelapse</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Netwar // 30-Day Saga Timelapse &amp; Exporter</title>
   <style>
-    * { box-sizing: border-box; margin: 0; padding: 0; font-family: system-ui, sans-serif; }
-    body { background: #060a12; color: #e2e8f0; display: flex; flex-direction: column; align-items: center; padding: 20px; gap: 14px; }
-    header { width: 100%; max-width: 960px; display: flex; justify-content: space-between; align-items: center; }
-    h1 { font-size: 17px; letter-spacing: 0.08em; text-transform: uppercase; color: #38bdf8; }
-    canvas { background: #091120; border: 1px solid #1e293b; border-radius: 10px; max-width: 100%; max-height: 70vh; image-rendering: pixelated; }
-    .controls { width: 100%; max-width: 960px; display: flex; flex-wrap: wrap; gap: 10px; align-items: center; background: #0f172a; padding: 12px; border-radius: 10px; border: 1px solid #1e293b; }
-    button, select { background: #1e293b; color: #f8fafc; border: 1px solid #334155; padding: 8px 12px; border-radius: 6px; cursor: pointer; font-weight: 600; font-size: 13px; }
+    * { box-sizing: border-box; margin: 0; padding: 0; font-family: 'Inter', system-ui, -apple-system, sans-serif; }
+    body {
+      background: #060a12;
+      color: #e2e8f0;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      padding: 18px 16px 36px;
+      gap: 14px;
+    }
+
+    header {
+      width: 100%;
+      max-width: 1020px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 10px;
+    }
+    h1 {
+      font-size: 17px;
+      font-weight: 900;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      color: #38bdf8;
+    }
+    .header-actions {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+    .back-link {
+      color: #38bdf8;
+      text-decoration: none;
+      font-size: 13px;
+      font-weight: 700;
+      padding: 7px 11px;
+      border-radius: 8px;
+      background: #0f172a;
+      border: 1px solid #1e293b;
+    }
+
+    .stage-wrap {
+      width: 100%;
+      max-width: 1020px;
+      display: flex;
+      justify-content: center;
+      align-items: center;
+      background: #04070f;
+      border: 1px solid #1e293b;
+      border-radius: 12px;
+      padding: 12px;
+      min-height: 360px;
+    }
+    canvas {
+      background: #070e1c;
+      border-radius: 8px;
+      max-width: 100%;
+      max-height: 68vh;
+      box-shadow: 0 12px 34px rgba(0, 0, 0, 0.7);
+    }
+
+    .controls-box {
+      width: 100%;
+      max-width: 1020px;
+      background: #0c1322;
+      border: 1px solid #1e293b;
+      border-radius: 12px;
+      padding: 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+
+    .toolbar {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      align-items: center;
+      justify-content: space-between;
+    }
+    .group {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      align-items: center;
+    }
+
+    button, select {
+      background: #162238;
+      color: #f8fafc;
+      border: 1px solid #2b3c5a;
+      padding: 8px 12px;
+      border-radius: 8px;
+      cursor: pointer;
+      font-weight: 700;
+      font-size: 12.5px;
+    }
+    button:hover, select:hover { border-color: #475569; }
     button.primary { background: #0284c7; border-color: #0284c7; }
+    button.primary:hover { background: #0369a1; }
     button.record { background: #be123c; border-color: #be123c; }
-    input[type="range"] { flex: 1; min-width: 140px; }
-    #meta { font-size: 12px; color: #94a3b8; min-width: 140px; text-align: right; }
+    button.record:hover:not(:disabled) { background: #9f1239; }
+    button.record:disabled { opacity: 0.6; cursor: not-allowed; }
+    button.aspect-btn.active {
+      background: rgba(56, 189, 248, 0.2);
+      border-color: #38bdf8;
+      color: #bae6fd;
+    }
+
+    /* Scrubber + Event Chapter Tick Markers */
+    .scrubber-block {
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+    }
+    .chapter-track {
+      position: relative;
+      height: 16px;
+      margin: 0 7px;
+    }
+    .chapter-tick {
+      position: absolute;
+      top: 50%;
+      width: 9px;
+      height: 9px;
+      border-radius: 50%;
+      transform: translate(-50%, -50%);
+      border: 1.5px solid #060a12;
+      cursor: pointer;
+      transition: transform 0.12s;
+    }
+    .chapter-tick:hover { transform: translate(-50%, -50%) scale(1.45); z-index: 5; }
+    .scrubber-row {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+    }
+    input[type="range"] {
+      flex: 1;
+      accent-color: #38bdf8;
+      cursor: pointer;
+    }
+    #meta {
+      font-size: 12px;
+      font-weight: 700;
+      color: #94a3b8;
+      min-width: 170px;
+      text-align: right;
+      font-variant-numeric: tabular-nums;
+    }
+    .chapter-legend {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 12px;
+      font-size: 11px;
+      color: #94a3b8;
+    }
+    .legend-dot {
+      display: inline-block;
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      margin-right: 4px;
+      vertical-align: middle;
+    }
   </style>
 </head>
 <body>
   <header>
-    <h1 id="tl-title">Netwar // Match Timelapse</h1>
-    <div style="display:flex; gap:14px; align-items:center;">
-      <button id="refresh-btn">Refresh Frames</button>
-      <a href="/" style="color:#38bdf8; text-decoration:none; font-size:13px;">&larr; Back to Map</a>
+    <h1 id="tl-title">Netwar // 30-Day Saga Timelapse</h1>
+    <div class="header-actions">
+      <select id="range-sel" title="Timelapse Range">
+        <option value="all" selected>Full 30-Day Saga</option>
+        <option value="24h">Last 24h</option>
+        <option value="2h">Last 2h</option>
+      </select>
+      <button id="refresh-btn">Refresh</button>
+      <a href="/" class="back-link">&larr; War Map</a>
     </div>
   </header>
 
-  <canvas id="cv" width="812" height="952"></canvas>
-
-  <div class="controls">
-    <button id="play-btn" class="primary">Play</button>
-    <select id="speed-sel">
-      <option value="250">1x (4 fps)</option>
-      <option value="100" selected>2.5x (10 fps)</option>
-      <option value="40">6x (25 fps)</option>
-    </select>
-    <select id="player-sel">
-      <option value="">Full Match (All)</option>
-    </select>
-    <input id="scrubber" type="range" min="0" max="0" value="0" />
-    <span id="meta">Loading...</span>
-    <button id="rec-btn" class="record">Export Video</button>
+  <div class="stage-wrap">
+    <canvas id="cv" width="960" height="600"></canvas>
   </div>
 
-  <script>
+  <section class="controls-box">
+    <div class="toolbar">
+      <div class="group">
+        <button id="play-btn" class="primary">Play</button>
+        <select id="speed-sel" title="Playback Speed">
+          <option value="250">1x (4 fps)</option>
+          <option value="100" selected>2.5x (10 fps)</option>
+          <option value="40">6x (25 fps)</option>
+        </select>
+        <select id="player-sel" title="Focus Streamer">
+          <option value="">Full Saga (All Streamers)</option>
+        </select>
+      </div>
+
+      <div class="group">
+        <button type="button" class="aspect-btn active" id="aspect-native" data-aspect="native">Map Native</button>
+        <button type="button" class="aspect-btn" id="aspect-landscape" data-aspect="landscape">16:9 Landscape</button>
+        <button type="button" class="aspect-btn" id="aspect-shorts" data-aspect="shorts">9:16 Vertical Shorts</button>
+        <button id="rec-btn" class="record">&#x1F3AC; Export Video</button>
+      </div>
+    </div>
+
+    <div class="scrubber-block">
+      <div class="chapter-track" id="chapter-track"></div>
+      <div class="scrubber-row">
+        <input id="scrubber" type="range" min="0" max="0" value="0" />
+        <span id="meta">Loading...</span>
+      </div>
+      <div class="chapter-legend">
+        <span><span class="legend-dot" style="background:#38bdf8;"></span>Stormwall Lifted</span>
+        <span><span class="legend-dot" style="background:#f59e0b;"></span>Betrayal / Rebel</span>
+        <span><span class="legend-dot" style="background:#f43f5e;"></span>Wall Breach</span>
+        <span><span class="legend-dot" style="background:#eab308;"></span>Clash / Flag / Victory</span>
+      </div>
+    </div>
+  </section>
+
+  <script type="module">
+    import { escapeHtml, safeColor } from '/js/escape.js';
+
     const cv = document.getElementById('cv');
     const ctx = cv.getContext('2d');
     const playBtn = document.getElementById('play-btn');
     const speedSel = document.getElementById('speed-sel');
+    const rangeSel = document.getElementById('range-sel');
     const playerSel = document.getElementById('player-sel');
     const scrubber = document.getElementById('scrubber');
+    const chapterTrack = document.getElementById('chapter-track');
     const meta = document.getElementById('meta');
     const recBtn = document.getElementById('rec-btn');
     const refreshBtn = document.getElementById('refresh-btn');
+
+    // Offscreen pre-rendered layers for 50x faster playback
+    const terrainCanvas = document.createElement('canvas');
+    const terrainCtx = terrainCanvas.getContext('2d');
+    const mapFrameCanvas = document.createElement('canvas');
+    const mapFrameCtx = mapFrameCanvas.getContext('2d');
+    const fogCanvas = document.createElement('canvas');
+    const fogCtx = fogCanvas.getContext('2d');
 
     let data = null;
     let activeFrames = [];
     let idx = 0;
     let playing = false;
     let timer = null;
+    let aspectMode = 'native'; // 'native' | 'landscape' | 'shorts'
+    let mapScale = 4;
+    let smoothCamX = 0;
+    let smoothCamY = 0;
+    let camInitialized = false;
+    let activeRecorder = null;
+    let recordingStopTimer = null;
 
-    function drawFrame(frameIndex) {
-      if (!data || !activeFrames.length) return;
+    const EVENT_STYLES = {
+      FRONTIER: { icon: '⚡', title: 'STORMWALL LIFTED', color: '#38bdf8' },
+      BETRAYAL: { icon: '🗡️', title: 'BETRAYAL', color: '#f59e0b' },
+      BREACH: { icon: '💥', title: 'WALL BREACH', color: '#f43f5e' },
+      REBEL_DROP: { icon: '☄️', title: 'REBEL DROP', color: '#fbbf24' },
+      CLASH: { icon: '⚔️', title: 'LIVE CLASH', color: '#fb7185' },
+      FLAG_BANK: { icon: '🏆', title: 'FLAG BANKED', color: '#eab308' },
+      HUB: { icon: '🏙️', title: 'HUB CAPTURED', color: '#22c55e' },
+      WIN: { icon: '👑', title: 'SEASON VICTORY', color: '#fde047' }
+    };
+
+    function getEventStyle(type) {
+      return EVENT_STYLES[type] || { icon: '🔥', title: String(type || 'EVENT'), color: '#38bdf8' };
+    }
+
+    function prerenderTerrain() {
+      if (!data || !data.W || !data.H) return;
       const { W, H, land, terrain } = data;
-      const frame = activeFrames[frameIndex];
-      if (!frame) return;
-      const scaleX = cv.width / W;
-      const scaleY = cv.height / H;
+      mapScale = Math.max(4, Math.min(8, Math.floor(960 / Math.max(W, H))));
+      const mw = W * mapScale;
+      const mh = H * mapScale;
 
-      ctx.fillStyle = '#091120';
-      ctx.fillRect(0, 0, cv.width, cv.height);
+      terrainCanvas.width = mw;
+      terrainCanvas.height = mh;
+      mapFrameCanvas.width = mw;
+      mapFrameCanvas.height = mh;
+      fogCanvas.width = mw;
+      fogCanvas.height = mh;
 
+      // Deep ocean backdrop
+      terrainCtx.fillStyle = '#071121';
+      terrainCtx.fillRect(0, 0, mw, mh);
+
+      // Subtle tactical grid
+      terrainCtx.strokeStyle = 'rgba(56, 189, 248, 0.05)';
+      terrainCtx.lineWidth = 1;
+      for (let gx = 0; gx < W; gx += 16) {
+        terrainCtx.beginPath();
+        terrainCtx.moveTo(gx * mapScale, 0);
+        terrainCtx.lineTo(gx * mapScale, mh);
+        terrainCtx.stroke();
+      }
+      for (let gy = 0; gy < H; gy += 16) {
+        terrainCtx.beginPath();
+        terrainCtx.moveTo(0, gy * mapScale);
+        terrainCtx.lineTo(mw, gy * mapScale);
+        terrainCtx.stroke();
+      }
+
+      // Static land & elevation shading drawn ONCE
       for (let y = 0; y < H; y++) {
         for (let x = 0; x < W; x++) {
           const i = y * W + x;
           if (!land[i]) continue;
-          const h = terrain[i];
-          ctx.fillStyle = h > 9 ? '#64748b' : h > 5 ? '#334155' : '#1e293b';
-          ctx.fillRect(x * scaleX, y * scaleY, Math.ceil(scaleX), Math.ceil(scaleY));
+          const h = terrain[i] || 0;
+          terrainCtx.fillStyle =
+            h > 10 ? '#475569' : h > 6 ? '#334155' : h > 3 ? '#243146' : '#1b2638';
+          terrainCtx.fillRect(x * mapScale, y * mapScale, mapScale, mapScale);
         }
       }
 
-      // Sparse Uint16 triples: [cellIdx, facId, oozeByte]
+      resizeOutputCanvas();
+    }
+
+    function drawAspectFitted(srcCanvas) {
+      const sw = srcCanvas.width;
+      const sh = srcCanvas.height;
+      if (!sw || !sh) return;
+      const fitScale = Math.min(cv.width / sw, cv.height / sh);
+      const dw = sw * fitScale;
+      const dh = sh * fitScale;
+      const dx = (cv.width - dw) / 2;
+      const dy = (cv.height - dh) / 2;
+      ctx.drawImage(srcCanvas, 0, 0, sw, sh, dx, dy, dw, dh);
+    }
+
+    function drawEmptyState(message = 'No matching frames') {
+      ctx.fillStyle = '#050a14';
+      ctx.fillRect(0, 0, cv.width, cv.height);
+      if (terrainCanvas.width && terrainCanvas.height) {
+        if (aspectMode === 'native') {
+          ctx.drawImage(terrainCanvas, 0, 0, cv.width, cv.height);
+        } else {
+          drawAspectFitted(terrainCanvas);
+        }
+      }
+
+      ctx.save();
+      ctx.font = '800 15px Inter, system-ui, sans-serif';
+      const label = String(message || 'No matching frames');
+      const tw = ctx.measureText(label).width;
+      const bw = Math.min(cv.width - 32, tw + 36);
+      const bh = 42;
+      const bx = (cv.width - bw) / 2;
+      const by = (cv.height - bh) / 2;
+      drawRoundRect(ctx, bx, by, bw, bh, 10);
+      ctx.fillStyle = 'rgba(6, 10, 18, 0.88)';
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(56, 189, 248, 0.55)';
+      ctx.lineWidth = 1.5;
+      ctx.stroke();
+      ctx.fillStyle = '#e2e8f0';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(label, cv.width / 2, cv.height / 2);
+      ctx.restore();
+    }
+
+    function resizeOutputCanvas() {
+      if (!terrainCanvas.width || !terrainCanvas.height) return;
+      if (aspectMode === 'shorts') {
+        cv.width = 540;
+        cv.height = 960;
+      } else if (aspectMode === 'landscape') {
+        cv.width = 1280;
+        cv.height = 720;
+      } else {
+        cv.width = terrainCanvas.width;
+        cv.height = terrainCanvas.height;
+      }
+      if (activeFrames.length) {
+        drawFrame(Math.min(idx, activeFrames.length - 1));
+      } else {
+        drawEmptyState(data?.frames?.length ? 'No matching frames' : 'No frames yet (wait for active goo)');
+      }
+    }
+
+    function computeActionCenter(frame) {
+      const { W, H } = data;
+      const fw = frame.W || W;
+      const fh = frame.H || H;
+      const scaleX = W / fw;
+      const scaleY = H / fh;
+      const focusHandle = playerSel.value;
+      if (focusHandle && frame.streamers) {
+        const me = frame.streamers.find((s) => s.handle === focusHandle);
+        if (me) return { x: me.x * scaleX * mapScale, y: me.y * scaleY * mapScale };
+      }
+
+      // Prefer centroid of live streamers if available
+      if (frame.streamers && frame.streamers.length) {
+        const live = frame.streamers.filter((s) => s.presence === 'live');
+        const pool = live.length ? live : frame.streamers;
+        let sx = 0;
+        let sy = 0;
+        for (const s of pool) {
+          sx += s.x * scaleX;
+          sy += s.y * scaleY;
+        }
+        return { x: (sx / pool.length) * mapScale, y: (sy / pool.length) * mapScale };
+      }
+
+      // Otherwise centroid of active frontier ellipses
+      const ellipses = frame.frontier?.activeEllipses || [];
+      if (ellipses.length) {
+        const last = ellipses[ellipses.length - 1];
+        if (!last.fullMap) return { x: last.cx * scaleX * mapScale, y: last.cy * scaleY * mapScale };
+      }
+
+      return { x: (W * mapScale) / 2, y: (H * mapScale) / 2 };
+    }
+
+    function renderMapToOffscreen(frame) {
+      const { W, H } = data;
+      const fw = frame.W || W;
+      const fh = frame.H || H;
+      const scaleX = W / fw;
+      const scaleY = H / fh;
+      const mw = mapFrameCanvas.width;
+      const mh = mapFrameCanvas.height;
+
+      // 1. Blit pre-rendered static terrain in one fast drawImage call!
+      mapFrameCtx.drawImage(terrainCanvas, 0, 0);
+
+      // 2. Render sparse goo cells using frame-local dimensions (safe for legacy/cross-map frames)
       const cells = frame.cells || [];
+      const cellW = Math.max(1, scaleX * mapScale + (scaleX !== 1 ? 0.35 : 0));
+      const cellH = Math.max(1, scaleY * mapScale + (scaleY !== 1 ? 0.35 : 0));
       for (let k = 0; k < cells.length; k += 3) {
         const cellIdx = cells[k];
         const facId = cells[k + 1];
         const amt = (cells[k + 2] || 0) / 255;
-        const x = cellIdx % W;
-        const y = Math.floor(cellIdx / W);
-        const col = frame.palette?.[facId]?.color || '#ffffff';
-
-        ctx.globalAlpha = Math.min(1, 0.35 + amt * 0.65);
-        ctx.fillStyle = col;
-        ctx.fillRect(x * scaleX, y * scaleY, Math.ceil(scaleX), Math.ceil(scaleY));
+        const x = (cellIdx % fw) * scaleX;
+        const y = Math.floor(cellIdx / fw) * scaleY;
+        const col = safeColor(frame.palette?.[facId]?.color, '#ffffff');
+        mapFrameCtx.globalAlpha = Math.min(1, 0.38 + amt * 0.62);
+        mapFrameCtx.fillStyle = col;
+        mapFrameCtx.fillRect(x * mapScale, y * mapScale, cellW, cellH);
       }
-      ctx.globalAlpha = 1;
+      mapFrameCtx.globalAlpha = 1;
 
-      const target = playerSel.value;
-      if (target && frame.streamers) {
-        const me = frame.streamers.find((s) => s.handle === target);
-        if (me) {
-          ctx.strokeStyle = '#ffffff';
-          ctx.lineWidth = 3;
-          ctx.beginPath();
-          ctx.arc(me.x * scaleX, me.y * scaleY, 10, 0, Math.PI * 2);
-          ctx.stroke();
+      // 3. Draw Active Frontier ellipses + subtle dark Stormwall fog outside
+      const frontier = frame.frontier;
+      if (frontier && !frontier.fullMap && Array.isArray(frontier.activeEllipses) && frontier.activeEllipses.length) {
+        fogCtx.clearRect(0, 0, mw, mh);
+        fogCtx.globalCompositeOperation = 'source-over';
+        fogCtx.fillStyle = 'rgba(3, 7, 16, 0.62)';
+        fogCtx.fillRect(0, 0, mw, mh);
+
+        fogCtx.globalCompositeOperation = 'destination-out';
+        fogCtx.fillStyle = '#000';
+        for (const el of frontier.activeEllipses) {
+          if (el.fullMap) continue;
+          fogCtx.beginPath();
+          fogCtx.ellipse(
+            el.cx * scaleX * mapScale,
+            el.cy * scaleY * mapScale,
+            Math.max(1, el.rx * scaleX * mapScale),
+            Math.max(1, el.ry * scaleY * mapScale),
+            0,
+            0,
+            Math.PI * 2
+          );
+          fogCtx.fill();
+        }
+        fogCtx.globalCompositeOperation = 'source-over';
+        mapFrameCtx.drawImage(fogCanvas, 0, 0);
+
+        // Glowing neon Stormwall perimeter rings
+        mapFrameCtx.save();
+        mapFrameCtx.strokeStyle = 'rgba(56, 189, 248, 0.72)';
+        mapFrameCtx.lineWidth = 2.5;
+        mapFrameCtx.setLineDash([8, 6]);
+        for (const el of frontier.activeEllipses) {
+          if (el.fullMap) continue;
+          mapFrameCtx.beginPath();
+          mapFrameCtx.ellipse(
+            el.cx * scaleX * mapScale,
+            el.cy * scaleY * mapScale,
+            Math.max(1, el.rx * scaleX * mapScale),
+            Math.max(1, el.ry * scaleY * mapScale),
+            0,
+            0,
+            Math.PI * 2
+          );
+          mapFrameCtx.stroke();
+        }
+        mapFrameCtx.restore();
+      }
+
+      // 4. Streamer markers
+      const focusHandle = playerSel.value;
+      for (const s of frame.streamers || []) {
+        const sx = s.x * scaleX * mapScale;
+        const sy = s.y * scaleY * mapScale;
+        const col = safeColor(frame.palette?.[s.factionId]?.color, '#ffffff');
+        const isFocus = focusHandle && s.handle === focusHandle;
+
+        mapFrameCtx.beginPath();
+        mapFrameCtx.arc(sx, sy, isFocus ? 6.5 : 4.2, 0, Math.PI * 2);
+        mapFrameCtx.fillStyle = col;
+        mapFrameCtx.fill();
+        mapFrameCtx.lineWidth = isFocus ? 2.5 : 1.5;
+        mapFrameCtx.strokeStyle = s.presence === 'live' ? '#ffffff' : '#64748b';
+        mapFrameCtx.stroke();
+
+        if (isFocus) {
+          mapFrameCtx.beginPath();
+          mapFrameCtx.arc(sx, sy, 13, 0, Math.PI * 2);
+          mapFrameCtx.strokeStyle = '#ffffff';
+          mapFrameCtx.lineWidth = 2;
+          mapFrameCtx.stroke();
         }
       }
-
-      const ts = new Date(frame.t).toLocaleTimeString();
-      ctx.fillStyle = 'rgba(6, 10, 18, 0.8)';
-      ctx.fillRect(12, 12, 290, 32);
-      ctx.fillStyle = '#f8fafc';
-      ctx.font = 'bold 14px system-ui, sans-serif';
-      ctx.fillText(`NETWAR // ${data.mapName || ''} | ${ts}`, 22, 33);
-
-      scrubber.value = frameIndex;
-      meta.textContent = `Frame ${frameIndex + 1} / ${activeFrames.length}`;
     }
 
-    function stop() {
+    function drawRoundRect(c, x, y, w, h, r) {
+      c.beginPath();
+      c.moveTo(x + r, y);
+      c.arcTo(x + w, y, x + w, y + h, r);
+      c.arcTo(x + w, y + h, x, y + h, r);
+      c.arcTo(x, y + h, x, y, r);
+      c.arcTo(x, y, x + w, y, r);
+      c.closePath();
+    }
+
+    function findActiveEvent(frameIndex) {
+      const cur = activeFrames[frameIndex];
+      if (cur?.event) return cur.event;
+      // Hold recent chapter headlines briefly (~4 frames) during playback so viewers can read them in exported video
+      if (playing) {
+        for (let back = 1; back <= 4; back++) {
+          const prev = activeFrames[frameIndex - back];
+          if (prev?.event) return prev.event;
+        }
+      }
+      return null;
+    }
+
+    function drawBroadcastOverlay(frame, frameIndex) {
+      const cw = cv.width;
+      const ch = cv.height;
+      const compact = aspectMode === 'shorts';
+      const pad = compact ? 14 : 16;
+
+      // 1. Top-Left Stamp: NETWAR // DAY X OF 30 • FRONTIER XX%
+      const day = frame.day || 1;
+      const totalDays = frame.totalDays || 30;
+      const unlockPct = frame.frontier?.unlockPct ?? 100;
+      const stampTitle = `NETWAR // DAY ${day} OF ${totalDays} • FRONTIER ${unlockPct}%`;
+      const stampSub = `${data.mapName || 'Theater'} • ${new Date(frame.t).toLocaleString()}`;
+
+      ctx.save();
+      ctx.font = compact ? '900 13px Inter, system-ui, sans-serif' : '900 14px Inter, system-ui, sans-serif';
+      const titleW = ctx.measureText(stampTitle).width;
+      ctx.font = '600 11px Inter, system-ui, sans-serif';
+      const subW = ctx.measureText(stampSub).width;
+      const boxW = Math.min(cw - pad * 2, Math.max(titleW, subW) + 26);
+      const boxH = 48;
+
+      drawRoundRect(ctx, pad, pad, boxW, boxH, 10);
+      ctx.fillStyle = 'rgba(6, 10, 18, 0.86)';
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(56, 189, 248, 0.65)';
+      ctx.lineWidth = 1.5;
+      ctx.stroke();
+
+      ctx.fillStyle = '#f8fafc';
+      ctx.font = compact ? '900 13px Inter, system-ui, sans-serif' : '900 14px Inter, system-ui, sans-serif';
+      ctx.fillText(stampTitle, pad + 12, pad + 21);
+      ctx.fillStyle = '#94a3b8';
+      ctx.font = '600 11px Inter, system-ui, sans-serif';
+      ctx.fillText(stampSub, pad + 12, pad + 38);
+
+      // 2. Top-Right Mini Scoreboard Race (Top 4 Factions)
+      const top4 = (frame.standings || []).slice(0, 4);
+      if (top4.length) {
+        const sbW = compact ? 200 : 228;
+        const rowH = 22;
+        const sbH = 26 + top4.length * rowH + 6;
+        const sbX = compact ? pad : cw - sbW - pad;
+        const sbY = compact ? pad + boxH + 10 : pad;
+
+        drawRoundRect(ctx, sbX, sbY, sbW, sbH, 10);
+        ctx.fillStyle = 'rgba(6, 10, 18, 0.86)';
+        ctx.fill();
+        ctx.strokeStyle = 'rgba(148, 163, 184, 0.35)';
+        ctx.lineWidth = 1;
+        ctx.stroke();
+
+        ctx.fillStyle = '#94a3b8';
+        ctx.font = '800 10px Inter, system-ui, sans-serif';
+        ctx.fillText('TOP FACTIONS', sbX + 10, sbY + 16);
+
+        const maxVal = Math.max(1, ...top4.map((s) => Number(s.warScore || s.turfPct || 1)));
+        top4.forEach((s, i) => {
+          const ry = sbY + 24 + i * rowH;
+          const col = safeColor(s.color, '#38bdf8');
+          const val = Number(s.warScore || 0);
+          const ratio = Math.max(0.08, (val > 0 ? val : Number(s.turfPct || 0)) / maxVal);
+          const barMaxW = sbW - 20;
+
+          // Bar backdrop
+          drawRoundRect(ctx, sbX + 10, ry, barMaxW, 17, 4);
+          ctx.fillStyle = 'rgba(30, 41, 59, 0.65)';
+          ctx.fill();
+
+          // Colored progress bar
+          drawRoundRect(ctx, sbX + 10, ry, barMaxW * ratio, 17, 4);
+          ctx.fillStyle = col;
+          ctx.globalAlpha = 0.85;
+          ctx.fill();
+          ctx.globalAlpha = 1;
+
+          // Label + score
+          const name = `${i + 1}. ${s.isCrown ? '👑 ' : ''}${String(s.name || 'Faction').slice(0, 14)}`;
+          const metric = val > 0 ? `${val}` : `${Number(s.turfPct || 0).toFixed(1)}%`;
+          ctx.font = '800 11px Inter, system-ui, sans-serif';
+          ctx.fillStyle = '#ffffff';
+          ctx.shadowColor = 'rgba(0,0,0,0.9)';
+          ctx.shadowBlur = 4;
+          ctx.fillText(name, sbX + 15, ry + 12.5);
+          const mw = ctx.measureText(metric).width;
+          ctx.fillText(metric, sbX + sbW - 15 - mw, ry + 12.5);
+          ctx.shadowBlur = 0;
+        });
+      }
+
+      // 3. Bottom Event Headline Banner
+      const ev = findActiveEvent(frameIndex);
+      if (ev) {
+        const st = getEventStyle(ev.type);
+        const bw = Math.min(cw - pad * 2, compact ? cw - 28 : 640);
+        const bh = 54;
+        const bx = (cw - bw) / 2;
+        const by = ch - bh - pad;
+
+        drawRoundRect(ctx, bx, by, bw, bh, 12);
+        ctx.fillStyle = 'rgba(6, 10, 18, 0.93)';
+        ctx.fill();
+        ctx.strokeStyle = st.color;
+        ctx.lineWidth = 2;
+        ctx.stroke();
+
+        // Accent bar
+        drawRoundRect(ctx, bx + 4, by + 6, 5, bh - 12, 3);
+        ctx.fillStyle = st.color;
+        ctx.fill();
+
+        ctx.fillStyle = st.color;
+        ctx.font = '900 11px Inter, system-ui, sans-serif';
+        ctx.fillText(`${st.icon} ${st.title}`, bx + 18, by + 20);
+
+        ctx.fillStyle = '#f8fafc';
+        ctx.font = '800 13.5px Inter, system-ui, sans-serif';
+        const rawLabel = String(ev.label || st.title);
+        const maxChars = compact ? 52 : 76;
+        const clipped = rawLabel.length > maxChars ? `${rawLabel.slice(0, maxChars - 1)}…` : rawLabel;
+        ctx.fillText(clipped, bx + 18, by + 40);
+      }
+
+      ctx.restore();
+    }
+
+    function drawFrame(frameIndex) {
+      if (!data || !activeFrames.length) return;
+      const frame = activeFrames[frameIndex];
+      if (!frame) return;
+
+      renderMapToOffscreen(frame);
+
+      ctx.fillStyle = '#050a14';
+      ctx.fillRect(0, 0, cv.width, cv.height);
+
+      if (aspectMode === 'shorts') {
+        const target = computeActionCenter(frame);
+        if (!camInitialized) {
+          smoothCamX = target.x;
+          smoothCamY = target.y;
+          camInitialized = true;
+        } else {
+          smoothCamX += (target.x - smoothCamX) * 0.18;
+          smoothCamY += (target.y - smoothCamY) * 0.18;
+        }
+
+        const mw = mapFrameCanvas.width;
+        const mh = mapFrameCanvas.height;
+        const outRatio = cv.width / cv.height; // 9:16
+        let cropH = Math.min(mh, Math.max(mh * 0.72, 320));
+        let cropW = cropH * outRatio;
+        if (cropW > mw) {
+          cropW = mw;
+          cropH = cropW / outRatio;
+        }
+        if (cropH > mh) {
+          cropH = mh;
+          cropW = cropH * outRatio;
+        }
+        const sx = Math.max(0, Math.min(mw - cropW, smoothCamX - cropW / 2));
+        const sy = Math.max(0, Math.min(mh - cropH, smoothCamY - cropH / 2));
+
+        ctx.drawImage(mapFrameCanvas, sx, sy, cropW, cropH, 0, 0, cv.width, cv.height);
+      } else if (aspectMode === 'landscape') {
+        drawAspectFitted(mapFrameCanvas);
+      } else {
+        ctx.drawImage(mapFrameCanvas, 0, 0, cv.width, cv.height);
+      }
+
+      drawBroadcastOverlay(frame, frameIndex);
+
+      scrubber.value = frameIndex;
+      const day = frame.day || 1;
+      meta.textContent = `Day ${day} • Frame ${frameIndex + 1} / ${activeFrames.length}`;
+    }
+
+    function renderChapterMarkers() {
+      chapterTrack.innerHTML = '';
+      if (activeFrames.length <= 1) return;
+      const total = activeFrames.length - 1;
+      activeFrames.forEach((f, i) => {
+        if (!f.event) return;
+        const st = getEventStyle(f.event.type);
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'chapter-tick';
+        btn.style.left = `${(i / total) * 100}%`;
+        btn.style.background = st.color;
+        btn.title = `Day ${f.day || 1} — ${st.icon} ${f.event.label || st.title}`;
+        btn.onclick = () => {
+          stop();
+          idx = i;
+          drawFrame(idx);
+        };
+        chapterTrack.appendChild(btn);
+      });
+    }
+
+    function resetRecUi() {
+      if (recordingStopTimer) {
+        clearTimeout(recordingStopTimer);
+        recordingStopTimer = null;
+      }
+      activeRecorder = null;
+      recBtn.disabled = false;
+      recBtn.textContent = '🎬 Export Video';
+    }
+
+    function cancelActiveRecording() {
+      if (recordingStopTimer) {
+        clearTimeout(recordingStopTimer);
+        recordingStopTimer = null;
+      }
+      if (activeRecorder) {
+        const rec = activeRecorder;
+        activeRecorder = null;
+        try {
+          if (rec.state !== 'inactive') rec.stop();
+        } catch {
+          resetRecUi();
+        }
+      } else {
+        recBtn.disabled = false;
+        recBtn.textContent = '🎬 Export Video';
+      }
+    }
+
+    function stop(keepRecording = false) {
       playing = false;
       clearInterval(timer);
       playBtn.textContent = 'Play';
+      if (!keepRecording && activeRecorder) {
+        cancelActiveRecording();
+      }
     }
 
     function start(onEnd) {
@@ -137,7 +802,7 @@
         if (idx >= activeFrames.length) {
           idx = 0;
           if (onEnd) {
-            stop();
+            stop(true);
             onEnd();
           }
         }
@@ -146,35 +811,44 @@
 
     function applyFilter() {
       stop();
+      camInitialized = false;
       const target = playerSel.value;
       activeFrames = target
-        ? data.frames.filter((f) => (f.streamers || []).some((s) => s.handle === target))
-        : data.frames;
+        ? (data?.frames || []).filter((f) => (f.streamers || []).some((s) => s.handle === target))
+        : (data?.frames || []);
       idx = 0;
       scrubber.max = Math.max(0, activeFrames.length - 1);
-      if (activeFrames.length) drawFrame(0);
-      else meta.textContent = 'No frames for this player yet';
+      renderChapterMarkers();
+      if (activeFrames.length) {
+        drawFrame(0);
+      } else {
+        drawEmptyState('No matching frames');
+        meta.textContent = 'No matching frames';
+      }
     }
 
     function loadTimelapse() {
+      stop();
       meta.textContent = 'Loading...';
-      fetch('/api/timelapse')
+      const range = encodeURIComponent(rangeSel.value || 'all');
+      fetch(`/api/timelapse?range=${range}&maxFrames=600`)
         .then((r) => r.json())
         .then((json) => {
           data = json;
-          if (data.W && data.H) {
-            const scale = Math.max(3, Math.floor(960 / Math.max(data.W, data.H)));
-            cv.width = data.W * scale;
-            cv.height = data.H * scale;
+          if (data.mapName) {
+            document.getElementById('tl-title').textContent = `Netwar // ${data.mapName} — 30-Day Saga`;
           }
-          if (data.mapName) document.getElementById('tl-title').textContent = `Netwar // ${data.mapName} Timelapse`;
+          prerenderTerrain();
 
           const prevPlayer = playerSel.value;
-          playerSel.innerHTML = '<option value="">Full Match (All)</option>';
+          playerSel.innerHTML = '<option value="">Full Saga (All Streamers)</option>';
 
           if (!data.frames || !data.frames.length) {
             activeFrames = [];
-            meta.textContent = 'No frames yet (wait ~10s with active goo)';
+            chapterTrack.innerHTML = '';
+            scrubber.max = 0;
+            drawEmptyState('No frames yet (wait for active goo)');
+            meta.textContent = 'No frames yet (wait for active goo)';
             return;
           }
 
@@ -182,10 +856,10 @@
           for (const f of data.frames) {
             for (const s of f.streamers || []) handles.add(s.handle);
           }
-          for (const h of handles) {
+          for (const h of Array.from(handles).sort()) {
             const opt = document.createElement('option');
             opt.value = h;
-            opt.textContent = `${h}'s Full Life`;
+            opt.textContent = `${h}'s Campaign`;
             playerSel.appendChild(opt);
           }
 
@@ -199,36 +873,102 @@
 
     playBtn.onclick = () => (playing ? stop() : start());
     speedSel.onchange = () => { if (playing) start(); };
+    rangeSel.onchange = loadTimelapse;
     playerSel.onchange = applyFilter;
     refreshBtn.onclick = loadTimelapse;
-    scrubber.oninput = (e) => { stop(); idx = Number(e.target.value); drawFrame(idx); };
+    scrubber.oninput = (e) => {
+      stop();
+      idx = Number(e.target.value);
+      drawFrame(idx);
+    };
+
+    document.querySelectorAll('.aspect-btn').forEach((btn) => {
+      btn.onclick = () => {
+        const nextMode = btn.dataset.aspect;
+        aspectMode = nextMode === 'shorts' || nextMode === 'landscape' ? nextMode : 'native';
+        camInitialized = false;
+        document.querySelectorAll('.aspect-btn').forEach((b) =>
+          b.classList.toggle('active', b === btn)
+        );
+        resizeOutputCanvas();
+      };
+    });
 
     recBtn.onclick = () => {
+      if (activeRecorder) return;
       if (!activeFrames.length) return alert('No frames recorded yet!');
+      if (typeof MediaRecorder === 'undefined' || typeof cv.captureStream !== 'function') {
+        return alert('Video export is not supported in this browser (MediaRecorder / canvas.captureStream unavailable).');
+      }
       stop();
+      camInitialized = false;
       idx = 0;
       drawFrame(0);
+
       const candidates = [
-        { mime: 'video/mp4;codecs=avc1', ext: 'mp4' },
         { mime: 'video/webm;codecs=vp9', ext: 'webm' },
-        { mime: 'video/webm;codecs=vp8', ext: 'webm' }
+        { mime: 'video/webm;codecs=vp8', ext: 'webm' },
+        { mime: 'video/mp4;codecs=avc1', ext: 'mp4' }
       ];
-      const pick = candidates.find((c) => MediaRecorder.isTypeSupported(c.mime)) || { mime: '', ext: 'webm' };
-      const stream = cv.captureStream(30);
-      const recorder = pick.mime ? new MediaRecorder(stream, { mimeType: pick.mime }) : new MediaRecorder(stream);
+      const pick =
+        candidates.find((c) => typeof MediaRecorder.isTypeSupported === 'function' && MediaRecorder.isTypeSupported(c.mime)) ||
+        { mime: '', ext: 'webm' };
+
+      let recorder;
+      try {
+        const stream = cv.captureStream(30);
+        recorder = pick.mime ? new MediaRecorder(stream, { mimeType: pick.mime }) : new MediaRecorder(stream);
+      } catch (err) {
+        resetRecUi();
+        return alert(`Could not start video export: ${err?.message || 'Unsupported codec'}`);
+      }
+
       const chunks = [];
-      recorder.ondataavailable = (e) => { if (e.data.size > 0) chunks.push(e.data); };
-      recorder.onstop = () => {
-        const blob = new Blob(chunks, { type: pick.mime || 'video/webm' });
-        const a = document.createElement('a');
-        a.href = URL.createObjectURL(blob);
-        a.download = `netwar-timelapse-${Date.now()}.${pick.ext}`;
-        a.click();
-        recBtn.textContent = 'Export Video';
+      activeRecorder = recorder;
+      recBtn.disabled = true;
+      recBtn.textContent = '⏺ Recording...';
+
+      recorder.ondataavailable = (e) => {
+        if (e.data && e.data.size > 0) chunks.push(e.data);
       };
-      recBtn.textContent = 'Recording...';
-      recorder.start(200);
-      start(() => setTimeout(() => recorder.stop(), 400));
+      recorder.onerror = () => {
+        stop(true);
+        resetRecUi();
+        alert('Video recording encountered an error.');
+      };
+      recorder.onstop = () => {
+        const hasChunks = chunks.length > 0;
+        resetRecUi();
+        if (!hasChunks) return;
+        const blob = new Blob(chunks, { type: pick.mime || 'video/webm' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = `netwar-saga-${aspectMode}-${Date.now()}.${pick.ext}`;
+        a.click();
+        setTimeout(() => URL.revokeObjectURL(url), 10000);
+      };
+
+      try {
+        recorder.start(200);
+      } catch (err) {
+        resetRecUi();
+        return alert(`Could not start video export: ${err?.message || 'Recorder error'}`);
+      }
+
+      start(() => {
+        recordingStopTimer = setTimeout(() => {
+          if (recorder.state !== 'inactive') {
+            try {
+              recorder.stop();
+            } catch {
+              resetRecUi();
+            }
+          } else {
+            resetRecUi();
+          }
+        }, 400);
+      });
     };
 
     loadTimelapse();

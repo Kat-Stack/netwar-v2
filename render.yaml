@@ -14,9 +14,11 @@ services:
       - key: COOKIE_SECURE
         value: "true"
       - key: MAP_PRESET
-        value: americas
+        value: us
       - key: GAME_PACING
         value: campaign
+      - key: CAMPAIGN_DURATION_DAYS
+        value: "30"
       - key: SESSION_SECRET
         generateValue: true
       - key: DATABASE_URL

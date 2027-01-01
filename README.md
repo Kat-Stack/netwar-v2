@@ -1,23 +1,64 @@
-# Netwar Ground War (CTF + Safezone + Creeper World)
+# Netwar Ground War — Season 1 (30-Day Campaign)
 
-A browser-first 3D MapLibre livestream turf-war game blending **Creeper World** conserved fluid territory & **Wall** engineering, **Capture the Flag**, **Safezone** cycles, and **TikTok Battle-style Proximity Clashes** across **North & South America** or the **Continental US**.
+A browser-first 3D MapLibre livestream turf-war where streamers, mods, and live chat wage a 30-day fluid-territory & Capture-the-Flag campaign powered by conserved goo physics, asymmetric intelligence warfare, dam-break wall engineering, and TikTok-battle Live Clashes.
 
-## Quick Start (Local)
+## Quick Start
 
 ```bash
-npm install
-npm start
+npm install && npm start
 ```
 
-Open `http://localhost:3000` — viewers land directly in **Spectator Mode** (zero login wall), and Streamers/Mods click **Deploy Node** (or **Login with Kick**).
+Open `http://localhost:3000` — viewers drop straight into **Satellite Spectator Mode** (zero login wall), click any streamer to drop into Ground POV + live Kick/Twitch PiP, or join the front as a **Viewer Ground Trooper**, while Streamers & Mods click **Deploy Node** (or **Login with Kick**).
 
-## Long-Term Campaign Hosting (Render / Railway / VPS)
-1. Push this repo to GitHub.
-2. Deploy via **Render** (auto-reads `render.yaml`), **Railway** (auto-reads `Dockerfile`), or any Node 22+ VPS.
-3. Set `DATABASE_URL` (e.g. Neon Postgres) — tables auto-migrate on startup, and live goo territory snapshots persist across server restarts automatically!
-4. Create a Kick Developer App (`https://kick.com/settings/developer`), set `KICK_CLIENT_ID`, `KICK_CLIENT_SECRET`, `KICK_REDIRECT_URI=https://<your-domain>/auth/kick/callback`, `ADMIN_KICK_IDS=<your-kick-user-id>`, `DEV_ADMIN=false`, and `COOKIE_SECURE=true`.
+## Core Ground War Systems
 
-## Key Gameplay Systems
-- **Conserved Goo & Wall Channels:** Goo never decays or leaks into oceans/storms — it spreads naturally slower as its radius grows and is only destroyed by rival goo, 6-stack Nullifiers (`30/55/75/90/99/100%`), Shields, or offensive blasts. Mods & viewers can build **Walls** (`+18` terrain barrier) to pair with mountain ranges (Andes, Rockies) and steer/channel goo across the continent.
-- **Mod Invite Codes:** Every faction gets a private 6-character `Mod Invite Code` so streamers can invite trusted Mods without random chatters spending their War Chest.
-- **Views:** `/` (3D Map), `/shop` (Viewer Companion Shop), `/overlay/:handle` (OBS Battle Overlay), `/irl/:handle` (Mobile IRL GPS Companion), `/timelapse` (Video Export).
+- **30-Day Expanding Frontier ("The Stormwall") & 3 Map Presets:** Play starts compact so Day 1 is action-packed, then monotonically lifts the Stormwall outward across stages as campaign day and active player count climb — preserving 100% of existing goo and fortifications. Choose between 3 theater presets via `MAP_PRESET`:
+  - `us` (`320×196`) — Continental United States (default)
+  - `corridor` (`260×240`) — Northeast Corridor (DC → Philadelphia → NYC → Boston)
+  - `americas` (`200×260`) — North & South America
+- **3-Role Camera Asymmetry:**
+  - **Satellite Spectators:** Full strategic overview with click-in **Ground POV** camera follow and live **Kick / Twitch Stream PiP** embeds.
+  - **Ground-Locked Streamers:** Tactical street-level view with directional **Compass**, **18-cell Local Radar**, **WASD / Click** waypoints, and optional **Street-Level GPS Slow-March** (`~150m` privacy fuzz — smoothly marches to your GPS pin with zero teleporting).
+  - **Satellite Faction Mods (Mission Control):** Invited via private 6-char `Mod Invite Code` to direct macro strategy, spot threats, and engineer fortifications from orbit.
+- **Viewer Ground Troopers (`🪖 Join Swarm`) & Sleeper Cells:** Viewers can deploy directly onto the battlefield as Ground Troopers to bolster pushes or infiltrate behind enemy lines — press **`Go Dark [G]`** to slip off enemy radar as a hidden **Sleeper Cell**, then **`Go Hot`** to trigger an explosive **Ambush Surge**!
+- **360° Swarm Encirclement:** Flanking a streamer or pack from multiple quadrants applies escalating encirclement pressure — **`⚠️ PINCER (1.35×)`** and **`⚡ SURROUNDED (1.75×)`** — amplifying clash damage and slowing escapes.
+- **5 Mod War Chest Tools:** Faction Mods spend the shared War Chest on:
+  - **Walls (`$30`)** — Dam conserved goo behind mountain passes and choke points until breached into a **Dam-Break Flood**.
+  - **Turrets (`$60`)** — Automated perimeter defense with **Sleeper radar** detection.
+  - **Beacons (`$80`)** — Territory amplifier & spawn anchor with **Sleeper radar** detection.
+  - **EW Signal Jammers (`$45`)** — Electronic warfare dome that blanks hostile radar & blinds enemy intel (countered by Bunker Buster).
+  - **Ghost Decoys (`$25`)** — Spoofed radar signature to bait rival squads and split defenses.
+- **Diplomacy, Care Packages & Trojan Horse Hijacks:**
+  - **24h Coalition Pacts:** Temporary cross-faction non-aggression & coordination pacts.
+  - **Streamer-Only Diplomacy:** Dramatic **On-Stream Betrayals**, faction **Schism (Split)** votes, and **Merge** proposals.
+  - **Contested Care Packages:** High-value air drops unlocked only by holding **`≥75%` turf control** in the drop zone.
+  - **10m Infected Trojan Horse Flag Hijack:** Capturing a rival flag infects the carrier's victim for 10 minutes — forcing them to **bleed the hijacker's goo** across the map while pulsing a biohazard alert across the War Room and OBS overlay.
+- **Anti-P2W Viewer Companion Shop (`$5–$40`):** Unlimited **Free Goo Cheers (`$0`)** (paused when a target is `💤 RESTING` offline) plus 8 tactical drops across *Help Your Streamer* and *Sabotage a Rival* — including **Bunker Buster** (wall-breach dam-break + EW Jammer kill) and **Aegis Dome** (45s shield + intercepts 1 Bunker Buster). Paid Clash swings are hard-capped at **±35 per side** with server-confirmed cooldowns; drops fund the **Prize Pool** and **Faction War Chest**.
+- **Escalating Weekly War Score, Late-Joiner Rebel Drops & #1 Crown Bounty:** Weekly multipliers ramp `1.0x` → `1.5x` → `2.0x` → `3.0x` → `5.0x` (**Final 72h Sudden Death**), Day 2+ joiners drop with a shielded **Rebel Surge**, and the #1 faction wears a **2.0x Crown Bounty**.
+
+## Routes
+
+| Route | Purpose |
+| :--- | :--- |
+| `/` | Live 3D War Map (Spectator, Ground Trooper, Streamer, Mod & Admin controls) |
+| `/shop` | 2-Tab Anti-P2W Viewer Companion Shop (`?target=<handle>` pre-selects a streamer) |
+| `/overlay/:handle` | Transparent OBS Broadcast HUD (`?pos=tl\|tr\|bl\|br&mode=full\|compact\|clash-only&scale=0.8..1.5`) |
+| `/irl/:handle` | Mobile Street-Level IRL GPS Companion (`?token=<tok>`, `1.1x–1.35x` boost, Slow-March & Hybrid mode) |
+| `/timelapse` | 30-Day Saga Replay & Video Exporter (`Map Native`, `16:9 Landscape`, & `9:16 Vertical Shorts`) |
+| `/health` | Lightweight JSON healthcheck endpoint for hosting probes & uptime monitors |
+| `/api/chat-ingest` | Authenticated webhook (`POST`) for external Kick/Twitch/YouTube chat bridges to feed live hype |
+
+## Hosting & Environment Variables
+
+Deploy on **Render** (`render.yaml`), **Railway** (`Dockerfile`), or any Node 22+ VPS. Postgres tables auto-migrate on startup and fluid snapshots checkpoint every 60s across restarts.
+
+| Variable | Description |
+| :--- | :--- |
+| `MAP_PRESET` | Theater preset: `us` (`320×196`, default), `corridor` (`260×240`), or `americas` (`200×260`) |
+| `DATABASE_URL` | Postgres connection string (e.g. Neon); falls back to local JSON if unset |
+| `SESSION_SECRET` | Express session signing secret (set a strong random string in production) |
+| `CHAT_INGEST_SECRET` | Shared bearer/header secret protecting `POST /api/chat-ingest` |
+| `KICK_CLIENT_ID`, `KICK_CLIENT_SECRET`, `KICK_REDIRECT_URI` | Kick.com OAuth 2.1 (PKCE) credentials (`https://<domain>/auth/kick/callback`) |
+| `GAME_PACING` | `campaign` (30-day live season, default) or `blitz` (fast demo pacing) |
+| `CAMPAIGN_DURATION_DAYS` | Season length in days (default: `30`) |
+| `DEV_ADMIN`, `ADMIN_KICK_IDS`, `COOKIE_SECURE` | Production security flags (`DEV_ADMIN=false`, `COOKIE_SECURE=true` behind HTTPS, comma-separated Kick admin IDs) |

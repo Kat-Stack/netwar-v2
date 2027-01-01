@@ -1,31 +1,36 @@
 import { CONFIG } from '../config.js';
-import { TwitchChatAdapter } from './twitch.js';
-import { KickChatAdapter } from './kick.js';
+import { TwitchChatAdapter, TWITCH_CHANNEL_RE } from './twitch.js';
+import { KickChatAdapter, KICK_SLUG_RE } from './kick.js';
 import { MockChatSwarm } from './mock.js';
+
+const USER_LAST_MSG_CAP = 50_000;
+const USER_PRUNE_INTERVAL_MS = 60_000;
 
 /**
  * Unified multi-platform Chat -> Goo/Clash Fuel manager.
- * Supported direct adapters right now: Kick, Twitch, Built-in Swarm.
- * Any additional platform (YouTube, TikTok, Facebook, Instagram, Trovo, etc.) can either
- * implement the same adapter interface OR push normalized messages to POST /api/chat-ingest.
+ * Features sub-linear anti-zerg scaling so big chats still have an edge while smaller
+ * coordinated chats can genuinely fight back, and wakes Resting streamers into LIVE state!
  */
 export class ChatFuelManager {
-  constructor({ store, sim, combat, onPulse }) {
+  constructor({ store, sim, combat, arePactAllies = null, onPulse, onWake }) {
     this.store = store;
     this.sim = sim;
     this.combat = combat;
+    this.arePactAllies = arePactAllies;
     this.onPulse = onPulse;
+    this.onWake = onWake;
 
-    this.adapters = new Map(); // playerId -> { adapter, platform, channel, status }
-    this.userLastMsg = new Map(); // `${playerId}:${userId}` -> timestamp
-    this.hypeWindow = new Map(); // playerId -> number[] timestamps
+    this.adapters = new Map();
+    this.userLastMsg = new Map();
+    this.hypeWindow = new Map();
+    this._lastUserPruneAt = 0;
     this.swarm = new MockChatSwarm((playerId, msg) => this.ingestMessage(playerId, msg));
   }
 
   connectChannel(playerId, platform, channel, onStatus) {
     this.disconnectChannel(playerId);
     const plat = String(platform || '').toLowerCase();
-    const cleanChan = String(channel || '').trim();
+    const cleanChan = String(channel || '').replace(/^#/, '').trim().toLowerCase();
     if (!cleanChan) return { ok: false, reason: 'Channel name or ID required.' };
 
     const handleMsg = (msg) => this.ingestMessage(playerId, msg);
@@ -37,8 +42,14 @@ export class ChatFuelManager {
 
     let adapter = null;
     if (plat === 'twitch') {
+      if (!TWITCH_CHANNEL_RE.test(cleanChan)) {
+        return { ok: false, reason: 'Invalid Twitch channel name (use 1-25 letters, digits, or underscores).' };
+      }
       adapter = new TwitchChatAdapter(cleanChan, handleMsg, handleStatus);
     } else if (plat === 'kick') {
+      if (!KICK_SLUG_RE.test(cleanChan)) {
+        return { ok: false, reason: 'Invalid Kick channel slug or numeric chatroom ID.' };
+      }
       adapter = new KickChatAdapter(cleanChan, handleMsg, handleStatus);
     } else {
       return {
@@ -74,24 +85,38 @@ export class ChatFuelManager {
     return false;
   }
 
-  /**
-   * Core Chat -> Battlefield fuel function.
-   * Every qualifying viewer comment adds a small goo burst on their streamer's node
-   * AND nudges any live Proximity Clash bar!
-   */
-  ingestMessage(playerId, { platform = 'web', userId, username = 'Viewer', text = '', timestamp = Date.now() }) {
+  ingestMessage(
+    playerId,
+    { platform = 'web', userId, username = 'Viewer', text = '', timestamp = Date.now(), allowWake = true }
+  ) {
     const player = this.store.state.players.find((p) => p.id === playerId);
-    if (!player || player.role !== 'streamer') return { accepted: false, reason: 'Target is not an active streamer.' };
+    if (!player || player.role !== 'streamer') {
+      return { accepted: false, reason: 'Target is not an active streamer.' };
+    }
 
-    // Anti-spam per-user cooldown so real crowds beat single-account spam bots
-    const dedupeKey = `${playerId}:${userId || username.toLowerCase()}`;
+    const dedupeKey = `${playerId}:${userId || String(username || 'viewer').toLowerCase()}`;
     const prev = this.userLastMsg.get(dedupeKey) || 0;
     if (timestamp - prev < CONFIG.CHAT_USER_COOLDOWN_MS) {
       return { accepted: false, reason: 'user_cooldown' };
     }
     this.userLastMsg.set(dedupeKey, timestamp);
+    if (this.userLastMsg.size > USER_LAST_MSG_CAP) {
+      this._pruneUserLastMsg(timestamp);
+    }
 
-    // Track rolling chat hype rate
+    // Real chat wakes a Resting streamer into LIVE state; test/web cheers with allowWake=false never wake!
+    if (allowWake) {
+      if (this.onWake) {
+        this.onWake(player, 'chat', timestamp);
+      } else {
+        player.presence = 'live';
+        player.lastActiveAt = timestamp;
+        player.liveUntil = timestamp + CONFIG.LIVE_IDLE_TIMEOUT_MS;
+      }
+    } else if (player.presence !== 'live' && !player.is_bot) {
+      return { accepted: false, reason: 'streamer_resting' };
+    }
+
     let win = this.hypeWindow.get(playerId);
     if (!win) {
       win = [];
@@ -102,17 +127,20 @@ export class ChatFuelManager {
     while (win.length && win[0] < cutoff) win.shift();
     player.chatHype = Number((win.length / (CONFIG.CHAT_HYPE_WINDOW_MS / 1000)).toFixed(2));
 
-    // Apply micro-ooze boost at the streamer's node (amplified by Hype City Hubs like NYC/LA/São Paulo)
-    const hubMult = this.sim.hasPerk(player.faction_id, 'hype') ? 1.25 : 1.0;
-    const pulseAmt = CONFIG.CHAT_GOO_PULSE * hubMult;
+    // Sub-linear anti-zerg damping: big chats stay strong, smaller active chats stay competitive!
+    const hypeDamp = 1 / (1 + (player.chatHype || 0) * (CONFIG.CHAT_HYPE_DAMP || 0.14));
+    const pulseAmt = CONFIG.CHAT_GOO_PULSE * hypeDamp;
 
     if (player.x != null && player.y != null) {
-      this.sim.applySurge(player.x, player.y, player.faction_id, 2, pulseAmt);
+      this.sim.applySurge(player.x, player.y, player.faction_id, 2, pulseAmt, {
+        arePactAllies: this.arePactAllies,
+        respectHomeShield: true
+      });
     }
 
-    // Nudge active Live Clash if streamer is in combat!
-    const clashNudge = CONFIG.CHAT_CLASH_NUDGE * hubMult;
-    const pushedClash = this.combat.nudgeClashForPlayer(player.id, clashNudge, false);
+    const clashNudge = CONFIG.CHAT_CLASH_NUDGE * hypeDamp;
+    const nudgeRes = this.combat.nudgeClashForPlayer(player.id, clashNudge, false, { isPaid: false });
+    const pushedClash = Boolean(nudgeRes?.pushed ?? nudgeRes);
 
     if (this.onPulse) {
       this.onPulse({
@@ -130,14 +158,39 @@ export class ChatFuelManager {
     return { accepted: true, chatHype: player.chatHype, pushedClash };
   }
 
+  _pruneUserLastMsg(now) {
+    const expiry = Math.max(CONFIG.CHAT_USER_COOLDOWN_MS * 4, 15_000);
+    for (const [key, ts] of this.userLastMsg.entries()) {
+      if (now - ts >= expiry) {
+        this.userLastMsg.delete(key);
+      }
+    }
+    if (this.userLastMsg.size > USER_LAST_MSG_CAP) {
+      const toDrop = this.userLastMsg.size - Math.floor(USER_LAST_MSG_CAP * 0.8);
+      let dropped = 0;
+      for (const key of this.userLastMsg.keys()) {
+        this.userLastMsg.delete(key);
+        if (++dropped >= toDrop) break;
+      }
+    }
+    this._lastUserPruneAt = now;
+  }
+
   decayHype(now = Date.now()) {
     const cutoff = now - CONFIG.CHAT_HYPE_WINDOW_MS;
     for (const [playerId, win] of this.hypeWindow.entries()) {
       while (win.length && win[0] < cutoff) win.shift();
       const player = this.store.state.players.find((p) => p.id === playerId);
-      if (player) {
+      if (win.length === 0) {
+        if (player) player.chatHype = 0;
+        this.hypeWindow.delete(playerId);
+      } else if (player) {
         player.chatHype = Number((win.length / (CONFIG.CHAT_HYPE_WINDOW_MS / 1000)).toFixed(2));
       }
+    }
+
+    if (now - this._lastUserPruneAt >= USER_PRUNE_INTERVAL_MS || this.userLastMsg.size > USER_LAST_MSG_CAP) {
+      this._pruneUserLastMsg(now);
     }
   }
 

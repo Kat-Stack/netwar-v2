@@ -5,67 +5,604 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Netwar // Viewer Companion Shop</title>
   <style>
-    * { box-sizing: border-box; margin: 0; padding: 0; font-family: system-ui, sans-serif; }
-    body { background: #060a12; color: #e2e8f0; padding: 20px; max-width: 920px; margin: 0 auto; }
-    header { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px; margin-bottom: 18px; border-bottom: 1px solid #1e293b; padding-bottom: 12px; }
-    h1 { font-size: 18px; letter-spacing: 0.06em; text-transform: uppercase; color: #38bdf8; }
-    .prize-pill { background: #1e293b; border: 1px solid #fbbf24; color: #fde68a; padding: 6px 12px; border-radius: 999px; font-weight: 700; font-size: 13px; }
-    .controls { display: grid; grid-template-columns: 1fr 1fr auto; gap: 10px; margin-bottom: 20px; background: #0f172a; padding: 14px; border-radius: 10px; border: 1px solid #1e293b; }
-    input, select { background: #1e293b; color: #e2e8f0; border: 1px solid #334155; padding: 9px; border-radius: 6px; font-size: 13px; width: 100%; }
-    h2 { font-size: 12px; text-transform: uppercase; letter-spacing: 0.08em; color: #94a3b8; margin: 18px 0 10px; }
-    .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(255px, 1fr)); gap: 12px; }
-    .item-card { background: #0f172a; border: 1px solid #1e293b; border-radius: 10px; padding: 14px; display: flex; flex-direction: column; justify-content: space-between; gap: 10px; }
-    .item-card.offensive { border-color: #881337; }
-    .item-card.capturable { border-color: #d97706; }
-    .item-top { display: flex; justify-content: space-between; align-items: center; font-weight: 700; font-size: 14px; }
-    .price { color: #4ade80; }
-    .desc { font-size: 12px; color: #94a3b8; line-height: 1.4; }
-    .split { font-size: 11px; color: #64748b; }
-    button { background: #0284c7; color: #fff; border: none; padding: 9px 14px; border-radius: 6px; font-weight: 700; cursor: pointer; font-size: 13px; }
-    button:hover { background: #0369a1; }
-    .free-btn { background: #16a34a; }
-    .free-btn:hover { background: #15803d; }
-    .offensive button { background: #be123c; }
-    .offensive button:hover { background: #9f1239; }
-    .capturable button { background: #d97706; }
-    .capturable button:hover { background: #b45309; }
+    * { box-sizing: border-box; margin: 0; padding: 0; font-family: 'Inter', system-ui, -apple-system, sans-serif; }
+    body {
+      background: #060a12;
+      color: #e2e8f0;
+      padding: 18px 16px 48px;
+      max-width: 980px;
+      margin: 0 auto;
+    }
+
+    header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 10px;
+      padding-bottom: 14px;
+      margin-bottom: 16px;
+      border-bottom: 1px solid #1e293b;
+    }
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+    h1 {
+      font-size: 17px;
+      font-weight: 900;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      color: #38bdf8;
+    }
+    .day-pill {
+      background: rgba(56, 189, 248, 0.14);
+      border: 1px solid rgba(56, 189, 248, 0.4);
+      color: #bae6fd;
+      padding: 4px 10px;
+      border-radius: 999px;
+      font-size: 11.5px;
+      font-weight: 800;
+      letter-spacing: 0.04em;
+    }
+    .header-right {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+    .credits-pill {
+      background: rgba(56, 189, 248, 0.14);
+      border: 1px solid rgba(56, 189, 248, 0.5);
+      color: #bae6fd;
+      padding: 6px 12px;
+      border-radius: 999px;
+      font-weight: 800;
+      font-size: 13px;
+      font-variant-numeric: tabular-nums;
+    }
+    .credits-pill.admin {
+      background: rgba(168, 85, 247, 0.18);
+      border-color: rgba(192, 132, 252, 0.55);
+      color: #e9d5ff;
+    }
+    .credits-pill.low {
+      background: rgba(244, 63, 94, 0.16);
+      border-color: rgba(251, 113, 133, 0.55);
+      color: #fecdd3;
+    }
+    .prize-pill {
+      background: rgba(251, 191, 36, 0.14);
+      border: 1px solid rgba(251, 191, 36, 0.55);
+      color: #fde68a;
+      padding: 6px 12px;
+      border-radius: 999px;
+      font-weight: 800;
+      font-size: 13px;
+      font-variant-numeric: tabular-nums;
+    }
+    .back-link {
+      color: #38bdf8;
+      text-decoration: none;
+      font-size: 13px;
+      font-weight: 700;
+      padding: 6px 10px;
+      border-radius: 8px;
+      background: #0f172a;
+      border: 1px solid #1e293b;
+    }
+    .back-link:hover { border-color: #38bdf8; }
+
+    /* Setup & Target Picker */
+    .panel {
+      background: #0c1322;
+      border: 1px solid #1e293b;
+      border-radius: 12px;
+      padding: 14px;
+      margin-bottom: 14px;
+    }
+    .picker-top {
+      display: grid;
+      grid-template-columns: 220px 1fr;
+      gap: 10px;
+      margin-bottom: 12px;
+    }
+    .field-label {
+      display: block;
+      font-size: 10.5px;
+      font-weight: 800;
+      text-transform: uppercase;
+      letter-spacing: 0.07em;
+      color: #94a3b8;
+      margin-bottom: 5px;
+    }
+    input[type="text"] {
+      width: 100%;
+      background: #131e33;
+      color: #f8fafc;
+      border: 1px solid #293852;
+      padding: 9px 11px;
+      border-radius: 8px;
+      font-size: 13px;
+      outline: none;
+    }
+    input[type="text"]:focus { border-color: #38bdf8; }
+
+    .target-chips {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      max-height: 152px;
+      overflow-y: auto;
+      padding-right: 4px;
+    }
+    .target-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      background: #111b2e;
+      border: 1.5px solid #24334d;
+      color: #e2e8f0;
+      padding: 7px 11px;
+      border-radius: 999px;
+      font-size: 12.5px;
+      font-weight: 700;
+      cursor: pointer;
+      transition: transform 0.12s, border-color 0.15s, background 0.15s;
+    }
+    .target-chip:hover { border-color: #64748b; transform: translateY(-1px); }
+    .target-chip.selected {
+      background: rgba(56, 189, 248, 0.16);
+      border-color: #38bdf8;
+      box-shadow: 0 0 0 2px rgba(56, 189, 248, 0.25);
+    }
+    .target-chip.clashing {
+      border-color: #f43f5e;
+      background: rgba(244, 63, 94, 0.12);
+    }
+    .target-chip.clashing.selected {
+      border-color: #fb7185;
+      box-shadow: 0 0 0 2px rgba(244, 63, 94, 0.35);
+    }
+    .swatch {
+      width: 10px;
+      height: 10px;
+      border-radius: 50%;
+      flex-shrink: 0;
+      box-shadow: 0 0 6px rgba(255, 255, 255, 0.25);
+    }
+    .chip-state {
+      font-size: 10px;
+      font-weight: 800;
+      padding: 2px 6px;
+      border-radius: 999px;
+      letter-spacing: 0.04em;
+    }
+    .chip-state.live { background: rgba(34, 197, 94, 0.2); color: #4ade80; }
+    .chip-state.resting { background: rgba(100, 116, 139, 0.25); color: #94a3b8; }
+    .chip-state.undeployed { background: rgba(100, 116, 139, 0.28); color: #cbd5e1; }
+    .chip-state.clash { background: rgba(244, 63, 94, 0.25); color: #fda4af; }
+    .chip-state.infected { background: rgba(220, 38, 38, 0.28); color: #fca5a5; border: 1px solid rgba(248, 113, 113, 0.45); }
+    .chip-state.surrounded { background: rgba(244, 63, 94, 0.28); color: #fda4af; border: 1px solid rgba(244, 63, 94, 0.5); }
+    .chip-state.pincer { background: rgba(245, 158, 11, 0.24); color: #fde68a; border: 1px solid rgba(251, 191, 36, 0.45); }
+
+    .empty-targets {
+      font-size: 13px;
+      color: #94a3b8;
+      padding: 8px 4px;
+    }
+
+    /* Free Goo Cheer Hero Strip */
+    .cheer-hero {
+      position: relative;
+      overflow: hidden;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 12px;
+      background: linear-gradient(135deg, rgba(6, 78, 59, 0.55), rgba(12, 34, 56, 0.7));
+      border: 1.5px solid rgba(74, 222, 128, 0.55);
+      border-radius: 12px;
+      padding: 13px 16px;
+      margin-bottom: 18px;
+    }
+    .cheer-info h2 {
+      font-size: 14px;
+      font-weight: 900;
+      color: #86efac;
+      letter-spacing: 0.03em;
+    }
+    .cheer-info p {
+      font-size: 12px;
+      color: #cbd5e1;
+      margin-top: 2px;
+    }
+    #free-cheer-btn {
+      position: relative;
+      overflow: hidden;
+      background: #16a34a;
+      color: #fff;
+      border: none;
+      padding: 11px 18px;
+      border-radius: 9px;
+      font-size: 13.5px;
+      font-weight: 900;
+      letter-spacing: 0.03em;
+      cursor: pointer;
+      min-width: 220px;
+      transition: background 0.15s, transform 0.1s;
+    }
+    #free-cheer-btn:hover:not(:disabled) { background: #15803d; transform: translateY(-1px); }
+    #free-cheer-btn:disabled { cursor: not-allowed; background: #1e293b; color: #94a3b8; }
+    .cheer-fill {
+      position: absolute;
+      inset: 0;
+      width: 0%;
+      background: rgba(74, 222, 128, 0.35);
+      pointer-events: none;
+    }
+    .cheer-label { position: relative; z-index: 1; }
+
+    /* 2 Clean Tabs */
+    .tabs {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 10px;
+      margin-bottom: 16px;
+    }
+    .tab-btn {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      padding: 12px 14px;
+      border-radius: 10px;
+      border: 1.5px solid #1e293b;
+      background: #0c1322;
+      color: #94a3b8;
+      font-size: 14px;
+      font-weight: 800;
+      cursor: pointer;
+      transition: all 0.15s;
+    }
+    .tab-btn:hover { color: #f8fafc; border-color: #334155; }
+    .tab-btn.active-help {
+      background: rgba(14, 165, 233, 0.16);
+      border-color: #38bdf8;
+      color: #e0f2fe;
+      box-shadow: 0 4px 18px rgba(56, 189, 248, 0.18);
+    }
+    .tab-btn.active-sabotage {
+      background: rgba(244, 63, 94, 0.16);
+      border-color: #f43f5e;
+      color: #ffe4e6;
+      box-shadow: 0 4px 18px rgba(244, 63, 94, 0.18);
+    }
+    .tab-count {
+      font-size: 11px;
+      padding: 2px 7px;
+      border-radius: 999px;
+      background: rgba(15, 23, 42, 0.7);
+      color: inherit;
+    }
+
+    /* Item Cards */
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+      gap: 12px;
+      margin-bottom: 22px;
+    }
+    .item-card {
+      background: #0f172a;
+      border: 1.5px solid #1e293b;
+      border-radius: 12px;
+      padding: 14px;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      gap: 12px;
+      transition: border-color 0.15s;
+    }
+    .item-card.side-help { border-color: rgba(56, 189, 248, 0.28); }
+    .item-card.side-sabotage { border-color: rgba(244, 63, 94, 0.42); }
+    .item-card.is-disabled { opacity: 0.62; }
+
+    .item-top {
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-start;
+      gap: 8px;
+    }
+    .item-title {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 15px;
+      font-weight: 800;
+      color: #f8fafc;
+    }
+    .item-icon { font-size: 20px; line-height: 1; }
+    .price-tag {
+      font-size: 15px;
+      font-weight: 900;
+      color: #4ade80;
+      background: rgba(22, 163, 74, 0.15);
+      border: 1px solid rgba(74, 222, 128, 0.35);
+      padding: 3px 9px;
+      border-radius: 999px;
+      white-space: nowrap;
+      font-variant-numeric: tabular-nums;
+    }
+    .item-badge {
+      display: inline-block;
+      margin-top: 8px;
+      font-size: 11px;
+      font-weight: 800;
+      padding: 4px 8px;
+      border-radius: 6px;
+      background: rgba(56, 189, 248, 0.12);
+      color: #7dd3fc;
+      border: 1px solid rgba(56, 189, 248, 0.25);
+    }
+    .side-sabotage .item-badge {
+      background: rgba(244, 63, 94, 0.14);
+      color: #fda4af;
+      border-color: rgba(244, 63, 94, 0.3);
+    }
+    .item-desc {
+      margin-top: 8px;
+      font-size: 12.5px;
+      color: #94a3b8;
+      line-height: 1.45;
+    }
+
+    .item-metrics {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      padding-top: 8px;
+      border-top: 1px solid #1e293b;
+      font-size: 11.5px;
+    }
+    .swing-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      color: #cbd5e1;
+      font-weight: 700;
+    }
+    .pips {
+      display: inline-flex;
+      gap: 4px;
+      align-items: center;
+    }
+    .pip {
+      width: 14px;
+      height: 6px;
+      border-radius: 999px;
+      background: #1e293b;
+    }
+    .pip.on-help { background: #38bdf8; box-shadow: 0 0 6px rgba(56, 189, 248, 0.65); }
+    .pip.on-sabotage { background: #f43f5e; box-shadow: 0 0 6px rgba(244, 63, 94, 0.65); }
+
+    .pool-row {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      color: #fde68a;
+      font-weight: 700;
+    }
+    .chest-note { color: #94a3b8; font-weight: 600; }
+
+    .buy-btn {
+      position: relative;
+      overflow: hidden;
+      width: 100%;
+      padding: 10px 14px;
+      border: none;
+      border-radius: 8px;
+      font-size: 13px;
+      font-weight: 800;
+      color: #fff;
+      cursor: pointer;
+      background: #0284c7;
+      transition: background 0.15s;
+    }
+    .buy-btn:hover:not(:disabled) { background: #0369a1; }
+    .side-sabotage .buy-btn { background: #be123c; }
+    .side-sabotage .buy-btn:hover:not(:disabled) { background: #9f1239; }
+    .buy-btn:disabled {
+      background: #1e293b;
+      color: #94a3b8;
+      cursor: not-allowed;
+    }
+    .resting-note {
+      font-size: 11px;
+      font-weight: 700;
+      color: #fbbf24;
+      text-align: center;
+      margin-top: 5px;
+    }
+
+    /* Recent Drops Ticker */
+    .ticker-card {
+      background: #0c1322;
+      border: 1px solid #1e293b;
+      border-radius: 12px;
+      padding: 12px 14px;
+    }
+    .ticker-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      font-size: 11.5px;
+      font-weight: 800;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      color: #94a3b8;
+      margin-bottom: 8px;
+    }
+    .drops-list {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+    .drop-row {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 10px;
+      font-size: 12.5px;
+      padding: 7px 10px;
+      border-radius: 8px;
+      background: #111b2e;
+      border: 1px solid #1e293b;
+    }
+    .drop-row strong { color: #f8fafc; }
+    .drop-price { color: #4ade80; font-weight: 800; white-space: nowrap; }
+    .drop-time { color: #64748b; font-size: 11px; white-space: nowrap; }
+
     #toast {
-      position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%);
-      background: rgba(15, 23, 42, 0.96); border: 1px solid #38bdf8; color: #f8fafc;
-      padding: 10px 18px; border-radius: 8px; font-size: 13px; font-weight: 600;
-      opacity: 0; pointer-events: none; transition: opacity 0.25s;
+      position: fixed;
+      bottom: 20px;
+      left: 50%;
+      transform: translateX(-50%);
+      background: rgba(15, 23, 42, 0.97);
+      border: 1.5px solid #38bdf8;
+      color: #f8fafc;
+      padding: 10px 18px;
+      border-radius: 10px;
+      font-size: 13px;
+      font-weight: 700;
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 0.25s;
+      z-index: 50;
+      max-width: 92vw;
+      text-align: center;
+      box-shadow: 0 10px 28px rgba(0, 0, 0, 0.65);
     }
     #toast.show { opacity: 1; }
-    @media (max-width: 640px) { .controls { grid-template-columns: 1fr; } }
+
+    @media (max-width: 640px) {
+      .picker-top { grid-template-columns: 1fr; }
+      .tabs { grid-template-columns: 1fr; }
+      #free-cheer-btn { width: 100%; }
+    }
   </style>
 </head>
 <body>
   <header>
-    <h1>Netwar // Viewer Companion Shop</h1>
-    <div style="display:flex; gap:12px; align-items:center;">
-      <div class="prize-pill">Prize Pool: $<span id="prize-pool">0</span></div>
-      <a href="/" style="color:#38bdf8; text-decoration:none; font-size:13px;">&larr; War Map</a>
+    <div class="brand">
+      <h1>Netwar // Viewer Shop</h1>
+      <span class="day-pill" id="day-pill">Day 1 / 30</span>
+    </div>
+    <div class="header-right">
+      <div class="credits-pill" id="credits-pill" style="display:none;"></div>
+      <div class="prize-pill">&#x1F3C6; Prize Pool: $<span id="prize-pool">0</span></div>
+      <a href="/" class="back-link">&larr; Live War Map</a>
     </div>
   </header>
 
-  <div class="controls">
-    <input id="buyer-input" placeholder="Your Viewer Name" value="AnonViewer" />
-    <select id="target-select"></select>
-    <button id="free-cheer-btn" class="free-btn">Free Goo Cheer!</button>
+  <section class="panel">
+    <div class="picker-top">
+      <div>
+        <label class="field-label" for="buyer-input">Your Viewer Name</label>
+        <input id="buyer-input" type="text" maxlength="24" placeholder="Enter viewer name" />
+      </div>
+      <div>
+        <label class="field-label" for="target-search">Pick Target Streamer</label>
+        <input id="target-search" type="text" placeholder="Search handle or faction..." />
+      </div>
+    </div>
+    <div class="target-chips" id="target-chips"></div>
+  </section>
+
+  <section class="cheer-hero">
+    <div class="cheer-info">
+      <h2>&#x26A1; FREE GOO CHEER &mdash; $0</h2>
+      <p id="cheer-target-text">Boost your streamer's goo &amp; Clash momentum for free every 3s.</p>
+    </div>
+    <button id="free-cheer-btn">
+      <span class="cheer-fill" id="cheer-fill"></span>
+      <span class="cheer-label" id="cheer-label">&#x26A1; FREE GOO CHEER &mdash; $0</span>
+    </button>
+  </section>
+
+  <div class="tabs">
+    <button class="tab-btn active-help" id="tab-help" data-tab="help">
+      &#x1F6E1;&#xFE0F; Help Your Streamer <span class="tab-count" id="count-help">0</span>
+    </button>
+    <button class="tab-btn" id="tab-sabotage" data-tab="sabotage">
+      &#x1F4A3; Sabotage a Rival <span class="tab-count" id="count-sabotage">0</span>
+    </button>
   </div>
 
-  <div id="shop-root"></div>
+  <div class="grid" id="shop-grid"></div>
+
+  <section class="ticker-card">
+    <div class="ticker-head">
+      <span>&#x1F4E1; Live Recent Drops</span>
+      <span style="color:#64748b;">Anti-P2W: &plusmn;35 Paid Clash Cap</span>
+    </div>
+    <div class="drops-list" id="recent-drops">
+      <div class="empty-targets">No drops recorded yet &mdash; be the first to swing the war!</div>
+    </div>
+  </section>
+
   <div id="toast"></div>
 
   <script src="/socket.io/socket.io.js"></script>
   <script type="module">
-    import { escapeHtml } from '/js/escape.js';
+    import { escapeHtml, safeColor } from '/js/escape.js';
 
     const socket = io();
     const urlTarget = new URLSearchParams(window.location.search).get('target') || '';
+
     let items = [];
     let players = [];
     let factions = {};
+    let clashes = [];
+    let recentDrops = [];
+    let campaign = null;
+
+    let activeTab = 'help';
+    let selectedHandle = '';
+    let searchQuery = '';
+    let betaCredits = undefined;
+    let isAdminSession = false;
+
+    // Server-confirmed cooldown maps & in-flight guards
+    const itemCooldowns = new Map(); // `${handle}:${itemId}` -> expiresAt
+    const pendingPurchases = new Map(); // `${handle}:${itemId}` -> timeoutId
+    let cheerCooldownUntil = 0;
+    let cheerRaf = null;
+    let activeInfectedSet = new Set();
+
+    const buyerInput = document.getElementById('buyer-input');
+    const searchInput = document.getElementById('target-search');
+    const cheerBtn = document.getElementById('free-cheer-btn');
+    const cheerFill = document.getElementById('cheer-fill');
+    const cheerLabel = document.getElementById('cheer-label');
+    const creditsPill = document.getElementById('credits-pill');
+
+    // Persist buyerName in localStorage
+    const STORAGE_KEY = 'netwar_buyer_name';
+    const savedBuyer = localStorage.getItem(STORAGE_KEY);
+    buyerInput.value = savedBuyer || 'AnonViewer';
+    buyerInput.addEventListener('input', () => {
+      localStorage.setItem(STORAGE_KEY, buyerInput.value.trim().slice(0, 24));
+    });
+
+    searchInput.addEventListener('input', () => {
+      searchQuery = searchInput.value.trim().toLowerCase();
+      renderTargets();
+    });
 
     function showToast(msg) {
       const box = document.getElementById('toast');
@@ -75,107 +612,585 @@
       box._t = setTimeout(() => box.classList.remove('show'), 3200);
     }
 
-    function render() {
-      const sel = document.getElementById('target-select');
-      const prev = sel.value;
-      const streamers = players.filter((p) => p.role === 'streamer');
-      sel.innerHTML = streamers.length
-        ? streamers
-            .map(
-              (p) =>
-                `<option value="${escapeHtml(p.handle)}">${escapeHtml(p.handle)} (${escapeHtml(
-                  factions[p.faction_id]?.name || '?'
-                )})${p.irlLinked ? ' [IRL]' : ''}</option>`
-            )
-            .join('')
-        : '<option value="">No active streamers on map yet</option>';
-      if (prev && streamers.some((p) => p.handle === prev)) sel.value = prev;
-      else if (urlTarget) {
+    function isPlayerClashing(playerId) {
+      return clashes.some((c) => c.aId === playerId || c.bId === playerId);
+    }
+
+    function isPlayerLive(p) {
+      return Boolean(p && (p.isLive || p.presence === 'live' || p.is_bot));
+    }
+
+    function isTargetResting(p) {
+      return Boolean(p && (p.presence === 'resting' || !isPlayerLive(p)));
+    }
+
+    function isTargetUndeployed(p) {
+      return Boolean(p && (p.x == null || p.y == null));
+    }
+
+    function getSortedStreamers() {
+      return players
+        .filter((p) => p && p.role === 'streamer' && !p.isDecoy)
+        .sort((a, b) => {
+          const score = (p) => {
+            if (isTargetUndeployed(p)) return 3;
+            if (isPlayerClashing(p.id)) return 0;
+            if (isPlayerLive(p)) return 1;
+            return 2;
+          };
+          const diff = score(a) - score(b);
+          if (diff !== 0) return diff;
+          return a.handle.localeCompare(b.handle);
+        });
+    }
+
+    function getSelectedPlayer() {
+      return players.find((p) => p && !p.isDecoy && p.role === 'streamer' && p.handle === selectedHandle) || null;
+    }
+
+    function ensureSelectedTarget() {
+      const streamers = getSortedStreamers();
+      if (!streamers.length) {
+        selectedHandle = '';
+        return;
+      }
+      if (selectedHandle && streamers.some((p) => p.handle === selectedHandle)) return;
+      if (urlTarget) {
         const match = streamers.find((p) => p.handle.toLowerCase() === urlTarget.toLowerCase());
-        if (match) sel.value = match.handle;
+        if (match) {
+          selectedHandle = match.handle;
+          return;
+        }
+      }
+      selectedHandle = streamers[0].handle;
+    }
+
+    function renderCreditsPill() {
+      if (betaCredits === undefined && !isAdminSession) {
+        creditsPill.style.display = 'none';
+        return;
+      }
+      creditsPill.style.display = '';
+      creditsPill.classList.remove('admin', 'low');
+      if (betaCredits == null) {
+        creditsPill.classList.add('admin');
+        creditsPill.textContent = '💳 ∞ Admin';
+      } else {
+        const amt = Math.max(0, Math.round(Number(betaCredits) || 0));
+        if (amt < 20) creditsPill.classList.add('low');
+        creditsPill.textContent = `💳 Beta Credits: $${amt.toLocaleString()}`;
+      }
+    }
+
+    function renderHeader() {
+      const day = campaign?.day ?? 1;
+      const total = campaign?.totalDays ?? 30;
+      document.getElementById('day-pill').textContent = `Day ${day} / ${total}`;
+      renderCreditsPill();
+    }
+
+    function renderTargets() {
+      ensureSelectedTarget();
+      const wrap = document.getElementById('target-chips');
+      const streamers = getSortedStreamers().filter((p) => {
+        if (!searchQuery) return true;
+        const facName = (factions[p.faction_id]?.name || '').toLowerCase();
+        return p.handle.toLowerCase().includes(searchQuery) || facName.includes(searchQuery);
+      });
+
+      if (!streamers.length) {
+        wrap.innerHTML = '<div class="empty-targets">No matching streamers on the map yet.</div>';
+        activeInfectedSet = new Set();
+        updateCheerHeader();
+        return;
       }
 
-      const groups = {
-        defensive: 'Battle Buffs & Defense (Feeds Faction Credits)',
-        offensive: 'Offensive Strikes & Sabotage (Slams Rival Clashes)',
-        capturable: 'Capturable Hardware',
-        economy: 'War Chest Economy'
-      };
+      const now = Date.now();
+      const nextInfected = new Set();
 
-      const root = document.getElementById('shop-root');
-      root.innerHTML = Object.entries(groups)
-        .map(([cat, label]) => {
-          const list = items.filter((i) => i.category === cat);
-          if (!list.length) return '';
+      wrap.innerHTML = streamers
+        .map((p) => {
+          const fac = factions[p.faction_id];
+          const color = safeColor(fac?.color, '#38bdf8');
+          const clashing = isPlayerClashing(p.id);
+          const undeployed = isTargetUndeployed(p);
+          const live = isPlayerLive(p);
+          const selected = p.handle === selectedHandle;
+          const isInfected = Boolean(p.gooHijackedUntil && p.gooHijackedUntil > now);
+          if (isInfected) nextInfected.add(p.handle);
+
+          const encUpper = String(p.encircledLabel || '').toUpperCase();
+          const stateHtml = clashing
+            ? '<span class="chip-state clash">🔥 CLASH</span>'
+            : undeployed
+              ? '<span class="chip-state undeployed">📍 UNDEPLOYED</span>'
+              : live
+                ? '<span class="chip-state live">● LIVE</span>'
+                : '<span class="chip-state resting">💤 RESTING</span>';
+
+          const infectedHtml = isInfected
+            ? '<span class="chip-state infected">☣️ INFECTED</span>'
+            : '';
+
+          let encHtml = '';
+          if (encUpper.includes('SURROUNDED')) {
+            encHtml = '<span class="chip-state surrounded">⚡ SURROUNDED</span>';
+          } else if (encUpper.includes('PINCER')) {
+            encHtml = '<span class="chip-state pincer">⚠️ PINCER</span>';
+          } else if (p.encircledLabel) {
+            encHtml = `<span class="chip-state pincer">⚠️ ${escapeHtml(p.encircledLabel)}</span>`;
+          }
+
           return `
-            <h2>${escapeHtml(label)}</h2>
-            <div class="grid">
-              ${list
-                .map(
-                  (i) => `
-                <div class="item-card ${escapeHtml(i.category)}">
-                  <div>
-                    <div class="item-top">
-                      <span>${escapeHtml(i.name)}</span>
-                      <span class="price">$${i.price}</span>
-                    </div>
-                    <div class="desc" style="margin-top:6px;">${escapeHtml(i.desc)}</div>
-                  </div>
-                  <div>
-                    <div class="split" style="margin-bottom:8px;">
-                      Split: ${Math.round(i.warChestSplit * 100)}% Faction Credits &bull; ${Math.round(
-                    i.prizePoolSplit * 100
-                  )}% Prize Pool &bull; Clash Swing: ${i.clashSwing || 0}
-                    </div>
-                    <button data-item="${escapeHtml(i.id)}">Deploy ($${i.price})</button>
-                  </div>
-                </div>
-              `
-                )
-                .join('')}
-            </div>
+            <button type="button"
+              class="target-chip ${selected ? 'selected' : ''} ${clashing ? 'clashing' : ''}"
+              data-handle="${escapeHtml(p.handle)}">
+              <span class="swatch" style="background:${color};"></span>
+              <span>${escapeHtml(p.handle)}</span>
+              ${stateHtml}
+              ${infectedHtml}
+              ${encHtml}
+            </button>
           `;
         })
         .join('');
 
-      root.querySelectorAll('button[data-item]').forEach((btn) => {
+      activeInfectedSet = nextInfected;
+
+      wrap.querySelectorAll('.target-chip').forEach((btn) => {
         btn.onclick = () => {
-          const targetHandle = document.getElementById('target-select').value;
-          const buyerName = document.getElementById('buyer-input').value.trim() || 'AnonViewer';
-          if (!targetHandle) return showToast('Select a streamer on the map first!');
-          socket.emit('viewerPurchase', { itemId: btn.dataset.item, targetHandle, buyerName });
+          selectedHandle = btn.dataset.handle;
+          renderTargets();
+          updateItemButtons();
+        };
+      });
+
+      updateCheerHeader();
+    }
+
+    function updateCheerButton() {
+      const target = getSelectedPlayer();
+      const rem = Math.max(0, cheerCooldownUntil - Date.now());
+      if (!target) {
+        cheerBtn.disabled = true;
+        cheerFill.style.width = '0%';
+        cheerLabel.textContent = 'Select a Target First';
+        return;
+      }
+      if (isTargetResting(target)) {
+        cheerBtn.disabled = true;
+        cheerFill.style.width = '0%';
+        cheerLabel.textContent = '💤 Target Resting — Free Cheer Paused';
+        return;
+      }
+      if (rem > 0) {
+        cheerBtn.disabled = true;
+        const pct = ((3000 - rem) / 3000) * 100;
+        cheerFill.style.width = `${pct.toFixed(1)}%`;
+        cheerLabel.textContent = `⚡ Recharging (${(rem / 1000).toFixed(1)}s)...`;
+        return;
+      }
+      cheerBtn.disabled = false;
+      cheerFill.style.width = '0%';
+      cheerLabel.textContent = '⚡ FREE GOO CHEER — $0';
+    }
+
+    function updateCheerHeader() {
+      const target = getSelectedPlayer();
+      const txt = document.getElementById('cheer-target-text');
+      if (target) {
+        const facName = factions[target.faction_id]?.name || 'Faction';
+        if (isTargetResting(target)) {
+          txt.innerHTML = `Target: <strong>${escapeHtml(target.handle)}</strong> (${escapeHtml(facName)}) &bull; Resting offline — Free Cheer paused to prevent offline spam.`;
+        } else {
+          txt.innerHTML = `Target: <strong>${escapeHtml(target.handle)}</strong> (${escapeHtml(facName)}) &bull; Instant free goo burst + Clash push!`;
+        }
+      } else {
+        txt.textContent = 'Select a streamer above to send a free Goo Cheer every 3s.';
+      }
+      updateCheerButton();
+    }
+
+    function getItemButtonState(item, target, now) {
+      const isSpatial = item.effect?.type !== 'fund';
+      const undeployedBlocked = Boolean(target && isSpatial && isTargetUndeployed(target));
+      const restingBlocked = Boolean(target && item.requiresLive && !isPlayerLive(target));
+      const noTarget = !target;
+      const cdKey = `${selectedHandle}:${item.id}`;
+      const cdRemMs = Math.max(0, (itemCooldowns.get(cdKey) || 0) - now);
+      const cdSecs = Math.ceil(cdRemMs / 1000);
+      const isPending = pendingPurchases.has(cdKey);
+
+      const isDisabled = noTarget || undeployedBlocked || restingBlocked || cdRemMs > 0 || isPending;
+
+      let btnText = `Deploy ${item.name} ($${item.price})`;
+      if (noTarget) btnText = 'Select a Target First';
+      else if (undeployedBlocked) btnText = 'Target Not Deployed';
+      else if (restingBlocked) btnText = 'Target is Resting';
+      else if (isPending) btnText = 'Confirming...';
+      else if (cdRemMs > 0) btnText = `Cooldown ${cdSecs}s...`;
+
+      let noteText = '';
+      if (undeployedBlocked) noteText = 'Target has no map position yet — spatial drops unavailable';
+      else if (restingBlocked) noteText = 'Target is Resting — requires LIVE streamer';
+
+      return {
+        isDisabled,
+        btnText,
+        cardDimmed: undeployedBlocked || restingBlocked,
+        noteText
+      };
+    }
+
+    function updateItemButtons() {
+      const target = getSelectedPlayer();
+      const now = Date.now();
+      document.querySelectorAll('#shop-grid .buy-btn[data-item-id]').forEach((btn) => {
+        const itemId = btn.dataset.itemId;
+        const item = items.find((i) => i.id === itemId);
+        if (!item) return;
+        const st = getItemButtonState(item, target, now);
+        btn.disabled = st.isDisabled;
+        if (btn.textContent !== st.btnText) btn.textContent = st.btnText;
+        const card = btn.closest('.item-card');
+        if (card) {
+          card.classList.toggle('is-disabled', st.cardDimmed);
+          const noteEl = card.querySelector('.resting-note');
+          if (noteEl) {
+            noteEl.textContent = st.noteText;
+            noteEl.style.display = st.noteText ? 'block' : 'none';
+          }
+        }
+      });
+    }
+
+    function clearPendingPurchase(cdKey) {
+      const tid = pendingPurchases.get(cdKey);
+      if (tid) clearTimeout(tid);
+      pendingPurchases.delete(cdKey);
+    }
+
+    function handlePurchaseResult(res, fallbackHandle, fallbackItemId) {
+      const handle = res?.targetHandle || fallbackHandle || selectedHandle;
+      const itemId = res?.itemId || fallbackItemId;
+      if (handle && itemId) clearPendingPurchase(`${handle}:${itemId}`);
+
+      if (res && 'betaCredits' in res) {
+        betaCredits = res.betaCredits;
+        renderCreditsPill();
+      }
+
+      if (res && handle && itemId) {
+        const key = `${handle}:${itemId}`;
+        if (res.ok === true) {
+          const item = items.find((i) => i.id === itemId);
+          const cdUntil = Number(res.cooldownUntil) || (Date.now() + (item?.cooldownMs || 5000));
+          itemCooldowns.set(key, cdUntil);
+        } else if (Number(res.cooldownUntil) > Date.now()) {
+          itemCooldowns.set(key, Number(res.cooldownUntil));
+        }
+      }
+
+      updateItemButtons();
+    }
+
+    function renderItems() {
+      const helpList = items.filter((i) => i.side === 'help');
+      const sabList = items.filter((i) => i.side === 'sabotage');
+      document.getElementById('count-help').textContent = helpList.length;
+      document.getElementById('count-sabotage').textContent = sabList.length;
+
+      const tabHelp = document.getElementById('tab-help');
+      const tabSab = document.getElementById('tab-sabotage');
+      tabHelp.className = `tab-btn ${activeTab === 'help' ? 'active-help' : ''}`;
+      tabSab.className = `tab-btn ${activeTab === 'sabotage' ? 'active-sabotage' : ''}`;
+
+      const list = activeTab === 'help' ? helpList : sabList;
+      const target = getSelectedPlayer();
+      const now = Date.now();
+      const grid = document.getElementById('shop-grid');
+
+      grid.innerHTML = list
+        .map((item) => {
+          const isSab = item.side === 'sabotage';
+          const pipsFilled = Math.max(1, Math.min(5, Math.round(((item.clashSwing || 0) / 15) * 5)));
+          const pipCls = isSab ? 'on-sabotage' : 'on-help';
+          const pipsHtml = Array.from({ length: 5 }, (_, idx) =>
+            `<span class="pip ${idx < pipsFilled ? pipCls : ''}"></span>`
+          ).join('');
+
+          const poolDollars = isSab
+            ? item.price
+            : Math.round(item.price * (item.prizePoolSplit || 0));
+          const chestDollars = isSab
+            ? 0
+            : (item.effect?.type === 'fund'
+                ? item.effect.amount
+                : Math.round(item.price * (item.warChestSplit || 0)));
+
+          const st = getItemButtonState(item, target, now);
+
+          return `
+            <article class="item-card ${isSab ? 'side-sabotage' : 'side-help'} ${st.cardDimmed ? 'is-disabled' : ''}">
+              <div>
+                <div class="item-top">
+                  <div class="item-title">
+                    <span class="item-icon">${escapeHtml(item.icon || '⚡')}</span>
+                    <span>${escapeHtml(item.name)}</span>
+                  </div>
+                  <span class="price-tag">$${item.price}</span>
+                </div>
+                ${item.badge ? `<div class="item-badge">${escapeHtml(item.badge)}</div>` : ''}
+                <p class="item-desc">${escapeHtml(item.desc)}</p>
+              </div>
+
+              <div>
+                <div class="item-metrics">
+                  <div class="swing-row">
+                    <span>Clash Swing (${isSab ? '-' : '+'}${item.clashSwing || 0})</span>
+                    <span class="pips" title="Clash Swing ${item.clashSwing || 0}/15">${pipsHtml}</span>
+                  </div>
+                  <div class="pool-row">
+                    <span>+$${poolDollars} to Prize Pool</span>
+                    ${chestDollars > 0 ? `<span class="chest-note">+$${chestDollars} War Chest</span>` : '<span class="chest-note">100% Prize Pool</span>'}
+                  </div>
+                </div>
+                <button type="button"
+                  class="buy-btn"
+                  data-item-id="${escapeHtml(item.id)}"
+                  ${st.isDisabled ? 'disabled' : ''}>
+                  ${escapeHtml(st.btnText)}
+                </button>
+                <div class="resting-note" style="display:${st.noteText ? 'block' : 'none'};">${escapeHtml(st.noteText)}</div>
+              </div>
+            </article>
+          `;
+        })
+        .join('');
+
+      grid.querySelectorAll('button[data-item-id]').forEach((btn) => {
+        btn.onclick = () => {
+          const itemId = btn.dataset.itemId;
+          const item = items.find((i) => i.id === itemId);
+          const targetPlayer = getSelectedPlayer();
+          if (!item || !targetPlayer) return showToast('Select a streamer first!');
+          if (item.effect?.type !== 'fund' && isTargetUndeployed(targetPlayer)) {
+            return showToast(`${targetPlayer.handle} is not deployed on the map yet.`);
+          }
+          if (item.requiresLive && !isPlayerLive(targetPlayer)) {
+            return showToast(`${targetPlayer.handle} is Resting — pick a LIVE target.`);
+          }
+          const cdKey = `${targetPlayer.handle}:${item.id}`;
+          if ((itemCooldowns.get(cdKey) || 0) > Date.now() || pendingPurchases.has(cdKey)) return;
+
+          const buyerName = buyerInput.value.trim().slice(0, 24) || 'AnonViewer';
+          localStorage.setItem(STORAGE_KEY, buyerName);
+
+          const safetyTimer = setTimeout(() => {
+            pendingPurchases.delete(cdKey);
+            updateItemButtons();
+          }, 5000);
+          pendingPurchases.set(cdKey, safetyTimer);
+          updateItemButtons();
+
+          socket.emit(
+            'viewerPurchase',
+            {
+              itemId: item.id,
+              targetHandle: targetPlayer.handle,
+              buyerName
+            },
+            (res) => {
+              handlePurchaseResult(res, targetPlayer.handle, item.id);
+            }
+          );
         };
       });
     }
 
-    document.getElementById('free-cheer-btn').onclick = () => {
-      const targetHandle = document.getElementById('target-select').value;
-      const buyerName = document.getElementById('buyer-input').value.trim() || 'AnonViewer';
-      if (!targetHandle) return showToast('Select a streamer first!');
-      socket.emit('sendTestChat', { targetHandle, username: buyerName, text: 'FREE GOO BOOST!' });
-      showToast(`Sent free Goo pulse to ${targetHandle}!`);
+    function timeAgo(ts) {
+      if (!ts) return '';
+      const sec = Math.max(0, Math.floor((Date.now() - ts) / 1000));
+      if (sec < 60) return `${sec}s ago`;
+      const min = Math.floor(sec / 60);
+      if (min < 60) return `${min}m ago`;
+      return `${Math.floor(min / 60)}h ago`;
+    }
+
+    function renderRecentDrops() {
+      const el = document.getElementById('recent-drops');
+      if (!recentDrops || !recentDrops.length) {
+        el.innerHTML = '<div class="empty-targets">No drops recorded yet &mdash; be the first to swing the war!</div>';
+        return;
+      }
+      el.innerHTML = recentDrops
+        .slice(0, 10)
+        .map((d) => `
+          <div class="drop-row">
+            <span>
+              <strong>${escapeHtml(d.buyerName || 'Viewer')}</strong> dropped
+              <strong>${escapeHtml(d.itemName || d.itemId)}</strong> on
+              <strong>${escapeHtml(d.targetHandle || 'Map')}</strong>
+            </span>
+            <span style="display:flex; align-items:center; gap:8px;">
+              <span class="drop-price">$${Number(d.price || 0)}</span>
+              <span class="drop-time" data-created-at="${Number(d.createdAt || 0)}">${escapeHtml(timeAgo(d.createdAt))}</span>
+            </span>
+          </div>
+        `)
+        .join('');
+    }
+
+    function tickCheerCooldown() {
+      const rem = Math.max(0, cheerCooldownUntil - Date.now());
+      updateCheerButton();
+      if (rem <= 0) {
+        cheerRaf = null;
+        return;
+      }
+      cheerRaf = requestAnimationFrame(tickCheerCooldown);
+    }
+
+    cheerBtn.onclick = () => {
+      const target = getSelectedPlayer();
+      if (!target) return showToast('Select a streamer on the map first!');
+      if (isTargetResting(target)) {
+        return showToast(`💤 ${target.handle} is Resting — Free Cheer is paused while offline.`);
+      }
+      if (Date.now() < cheerCooldownUntil) return;
+      const buyerName = buyerInput.value.trim().slice(0, 24) || 'AnonViewer';
+      localStorage.setItem(STORAGE_KEY, buyerName);
+
+      socket.emit('sendTestChat', {
+        targetHandle: target.handle,
+        username: buyerName,
+        text: '⚡ FREE GOO CHEER!'
+      });
+      showToast(`⚡ Sent FREE Goo Cheer to ${target.handle}!`);
+
+      cheerCooldownUntil = Date.now() + 3000;
+      if (cheerRaf) cancelAnimationFrame(cheerRaf);
+      tickCheerCooldown();
     };
+
+    document.querySelectorAll('.tab-btn').forEach((btn) => {
+      btn.onclick = () => {
+        activeTab = btn.dataset.tab === 'sabotage' ? 'sabotage' : 'help';
+        renderItems();
+      };
+    });
 
     socket.on('toast', (payload) => {
       const msg = payload && typeof payload === 'object' ? payload.message : payload;
-      showToast(msg);
+      if (msg) showToast(msg);
+    });
+
+    socket.on('purchaseResult', (res) => {
+      handlePurchaseResult(res);
     });
 
     socket.on('init', (data) => {
       items = data.items || [];
-      players = data.players || [];
+      players = (data.players || []).filter((p) => p && !p.isDecoy);
       factions = data.factions || {};
-      document.getElementById('prize-pool').textContent = data.prizePool || 0;
-      render();
+      clashes = data.clashes || [];
+      recentDrops = data.recentDrops || [];
+      campaign = data.campaign || null;
+      if ('betaCredits' in data) betaCredits = data.betaCredits;
+      isAdminSession = Boolean(data.isAdmin || data.role === 'admin' || data.me?.isAdmin);
+      document.getElementById('prize-pool').textContent = Number(data.prizePool || 0).toLocaleString();
+      renderHeader();
+      renderTargets();
+      renderItems();
+      renderRecentDrops();
     });
 
     socket.on('metaUpdate', (data) => {
       items = data.items || items;
-      players = data.players || [];
-      factions = data.factions || {};
-      document.getElementById('prize-pool').textContent = data.prizePool || 0;
-      render();
+      if (data.players) players = data.players.filter((p) => p && !p.isDecoy);
+      factions = data.factions || factions;
+      recentDrops = data.recentDrops || recentDrops;
+      campaign = data.campaign || campaign;
+      if ('betaCredits' in data) betaCredits = data.betaCredits;
+      document.getElementById('prize-pool').textContent = Number(data.prizePool || 0).toLocaleString();
+      renderHeader();
+      renderTargets();
+      if (!document.querySelector('#shop-grid .buy-btn[data-item-id]')) renderItems();
+      else updateItemButtons();
+      renderRecentDrops();
     });
+
+    socket.on('tick', (data) => {
+      let targetsChanged = false;
+      if (Array.isArray(data.streamers)) {
+        for (const s of data.streamers) {
+          if (!s || s.isDecoy) continue;
+          const idx = players.findIndex((p) => p.id === s.id);
+          if (idx >= 0) {
+            const prev = players[idx];
+            if (
+              prev.presence !== s.presence ||
+              prev.isLive !== s.isLive ||
+              (prev.gooHijackedUntil || 0) !== (s.gooHijackedUntil || 0) ||
+              (prev.encircledLabel || '') !== (s.encircledLabel || '') ||
+              (prev.x == null) !== (s.x == null)
+            ) {
+              targetsChanged = true;
+            }
+            players[idx] = { ...prev, ...s };
+          } else if (s.role === 'streamer') {
+            players.push(s);
+            targetsChanged = true;
+          }
+        }
+      }
+      if (data.clashes) {
+        const prevKey = clashes.map((c) => `${c.aId}:${c.bId}`).join(',');
+        const nextKey = data.clashes.map((c) => `${c.aId}:${c.bId}`).join(',');
+        clashes = data.clashes;
+        if (prevKey !== nextKey) targetsChanged = true;
+      }
+      if (data.campaign && data.campaign.day !== campaign?.day) {
+        campaign = data.campaign;
+        renderHeader();
+      }
+      if (targetsChanged) {
+        renderTargets();
+        updateItemButtons();
+      }
+    });
+
+    // Tick down item cooldown buttons & recent drop timestamps in place every 1s (no DOM rebuilds)
+    setInterval(() => {
+      const now = Date.now();
+      let hasActiveCd = false;
+      for (const [k, exp] of itemCooldowns.entries()) {
+        if (exp <= now) {
+          itemCooldowns.delete(k);
+          hasActiveCd = true;
+        } else {
+          hasActiveCd = true;
+        }
+      }
+      if (hasActiveCd) updateItemButtons();
+
+      // Update drop relative timestamps in place
+      document.querySelectorAll('#recent-drops .drop-time[data-created-at]').forEach((el) => {
+        const ts = Number(el.dataset.createdAt);
+        if (ts) el.textContent = timeAgo(ts);
+      });
+
+      // Clear expired INFECTED pills cleanly
+      if (activeInfectedSet.size) {
+        for (const handle of activeInfectedSet) {
+          const p = players.find((pl) => pl.handle === handle);
+          if (!p || !p.gooHijackedUntil || p.gooHijackedUntil <= now) {
+            renderTargets();
+            break;
+          }
+        }
+      }
+    }, 1000);
   </script>
 </body>
 </html>

@@ -9,8 +9,16 @@ export class SafezoneController {
   }
 
   spawnNext(now = Date.now()) {
-    const hubs = this.sim.hubs;
-    const hub = hubs.length ? hubs[this.cycleIndex % hubs.length] : { name: 'Central', x: this.sim.W / 2, y: this.sim.H / 2 };
+    const unlocked =
+      typeof this.sim.getUnlockedHubs === 'function' ? this.sim.getUnlockedHubs() : this.sim.hubs;
+    let hub;
+    if (unlocked.length) {
+      hub = unlocked[this.cycleIndex % unlocked.length];
+    } else {
+      const st = this.sim.frontierStages?.[0];
+      const pos = this.sim.snapToPlayableLand(st?.cx ?? this.sim.W / 2, st?.cy ?? this.sim.H / 2);
+      hub = { name: st?.name || 'Central', x: pos.x, y: pos.y };
+    }
     this.cycleIndex++;
 
     this.zone = {
@@ -27,6 +35,30 @@ export class SafezoneController {
     };
   }
 
+  exportState() {
+    return this.zone ? { zone: { ...this.zone }, cycleIndex: this.cycleIndex } : null;
+  }
+
+  importState(saved) {
+    if (!saved || !saved.zone) return false;
+    const z = saved.zone;
+    if (!Number.isFinite(z.x) || !Number.isFinite(z.y)) return false;
+    const gx = Math.round(z.x);
+    const gy = Math.round(z.y);
+    if (gx < 0 || gx >= this.sim.W || gy < 0 || gy >= this.sim.H) {
+      this.spawnNext(Date.now());
+      return false;
+    }
+    // Ensure saved zone sits inside currently unlocked frontier; otherwise respawn cleanly
+    if (typeof this.sim.isPlayable === 'function' && !this.sim.frontierMask[gy * this.sim.W + gx]) {
+      this.spawnNext(Date.now());
+      return false;
+    }
+    this.zone = { ...z };
+    this.cycleIndex = Number(saved.cycleIndex || 1);
+    return true;
+  }
+
   step(now = Date.now()) {
     if (!this.zone) this.spawnNext(now);
     const z = this.zone;
@@ -41,7 +73,7 @@ export class SafezoneController {
         phaseChanged = true;
       }
     } else if (z.phase === 'CLOSING') {
-      const t = Math.min(1, Math.max(0, (now - z.phaseStartedAt) / CONFIG.SAFEZONE_CLOSING_MS));
+      const t = Math.min(1, Math.max(0, (now - z.phaseStartedAt) / Math.max(1, CONFIG.SAFEZONE_CLOSING_MS)));
       z.radius = z.startRadius + (z.endRadius - z.startRadius) * t;
       if (now >= z.phaseEndsAt) {
         z.phase = 'SHOWDOWN';

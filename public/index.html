@@ -3,344 +3,583 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Netwar Ground War // 3D Tactical Map</title>
+  <title>Netwar Ground War // 3D War Room</title>
   <link href="https://unpkg.com/maplibre-gl@5.1.0/dist/maplibre-gl.css" rel="stylesheet" />
-  <style>
-    * { box-sizing: border-box; margin: 0; padding: 0; font-family: system-ui, sans-serif; }
-    body { background: #060a12; color: #e2e8f0; overflow: hidden; }
-    #map { position: fixed; inset: 0; width: 100vw; height: 100vh; z-index: 1; }
-
-    .panel {
-      position: fixed; top: 14px; width: 292px;
-      background: rgba(8, 13, 24, 0.88); border: 1px solid #1e293b;
-      border-radius: 10px; padding: 14px; backdrop-filter: blur(10px);
-      display: flex; flex-direction: column; gap: 11px; z-index: 10;
-      max-height: calc(100vh - 28px); overflow-y: auto;
-    }
-    #hud-left { left: 14px; }
-    #hud-right { right: 14px; width: 306px; }
-    h1 { font-size: 13px; letter-spacing: 0.08em; text-transform: uppercase; color: #94a3b8; }
-    .label { font-size: 11px; text-transform: uppercase; color: #64748b; margin-bottom: 4px; }
-    .btn-row { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
-    button, input, select {
-      background: #1e293b; color: #e2e8f0; border: 1px solid #334155;
-      padding: 7px 8px; border-radius: 6px; font-size: 12px;
-    }
-    button { cursor: pointer; transition: all 0.15s; }
-    button:hover:not(:disabled) { background: #334155; }
-    button.active { border-color: #38bdf8; background: #0c4a6e; color: #fff; }
-    button.admin-on { border-color: #f59e0b; background: #78350f; color: #fef3c7; font-weight: 700; }
-    button.danger { border-color: #be123c; background: #4c0519; }
-    button.danger:hover:not(:disabled) { background: #881337; }
-    button:disabled { opacity: 0.35; cursor: not-allowed; }
-    .admin-box {
-      border: 1px solid #f59e0b; background: rgba(120, 53, 15, 0.25);
-      border-radius: 8px; padding: 8px; display: flex; flex-direction: column; gap: 6px;
-    }
-    .admin-box.hidden { display: none; }
-    .faction-item {
-      padding: 7px 8px; border-radius: 6px; font-size: 11px; margin-bottom: 5px;
-      background: rgba(30, 41, 59, 0.55); border: 1px solid transparent;
-      display: flex; flex-direction: column; gap: 3px; cursor: pointer;
-    }
-    .faction-item.mine { border-color: #38bdf8; background: rgba(12, 74, 110, 0.48); }
-    .faction-item.admin-selected { border-color: #f59e0b; background: rgba(120, 53, 15, 0.48); }
-    .f-top { display: flex; justify-content: space-between; font-size: 12px; font-weight: 600; }
-    .f-sub { display: flex; justify-content: space-between; color: #94a3b8; }
-    .swatch { width: 9px; height: 9px; border-radius: 50%; display: inline-block; margin-right: 6px; }
-    .log-item { font-size: 11px; color: #cbd5e1; padding: 5px 0; border-bottom: 1px solid #1e293b; line-height: 1.35; }
-    .hint { font-size: 11px; color: #64748b; line-height: 1.4; }
-    .role-badge {
-      display: inline-block; font-size: 10px; text-transform: uppercase;
-      padding: 2px 6px; border-radius: 4px; background: #334155; color: #38bdf8; margin-left: 5px;
-    }
-    .hub-pill {
-      display: flex; justify-content: space-between; font-size: 11px; cursor: pointer;
-      padding: 4px 6px; border-radius: 4px; background: rgba(30, 41, 59, 0.45); margin-bottom: 3px;
-    }
-    .hub-pill:hover { background: rgba(51, 65, 85, 0.7); }
-
-    /* Top Safezone Banner */
-    #safezone-banner {
-      position: fixed; top: 14px; left: 50%; transform: translateX(-50%);
-      padding: 8px 16px; border-radius: 999px; font-size: 12px; font-weight: 700;
-      letter-spacing: 0.03em; z-index: 20; border: 1px solid #22c55e;
-      background: rgba(6, 10, 18, 0.9); color: #86efac; cursor: pointer;
-      white-space: nowrap; backdrop-filter: blur(8px);
-    }
-    #safezone-banner.closing { border-color: #f59e0b; color: #fde68a; }
-    #safezone-banner.showdown { border-color: #f43f5e; color: #fecdd3; }
-
-    /* Bottom 3D Map Navigation Bar */
-    #map-nav-bar {
-      position: fixed; bottom: 14px; left: 50%; transform: translateX(-50%);
-      display: flex; gap: 5px; flex-wrap: nowrap; justify-content: center;
-      background: rgba(8, 13, 24, 0.9); border: 1px solid #1e293b;
-      border-radius: 10px; padding: 6px 8px; z-index: 25; backdrop-filter: blur(10px);
-      white-space: nowrap;
-    }
-    #map-nav-bar button { padding: 5px 8px; font-size: 11px; font-weight: 600; }
-
-    /* Live Clash Card */
-    .clash-card {
-      background: rgba(30, 41, 59, 0.7); border: 1px solid #475569;
-      border-radius: 6px; padding: 7px 8px; margin-bottom: 6px; cursor: pointer;
-    }
-    .clash-card:hover { border-color: #ff2a6d; }
-    .clash-bar {
-      display: flex; height: 8px; border-radius: 4px; overflow: hidden;
-      background: #0f172a; margin-top: 5px;
-    }
-
-    #toast {
-      position: fixed; bottom: 66px; left: 50%; transform: translateX(-50%);
-      background: rgba(15, 23, 42, 0.96); border: 1px solid #f59e0b; color: #fef3c7;
-      padding: 8px 16px; border-radius: 8px; font-size: 12px; font-weight: 600;
-      opacity: 0; pointer-events: none; transition: opacity 0.25s, transform 0.15s; z-index: 60;
-      display: flex; align-items: center; gap: 10px; max-width: 80vw;
-    }
-    #toast.show { opacity: 1; }
-    #toast.clickable { pointer-events: auto; cursor: pointer; border-color: #38bdf8; }
-    #toast.clickable:hover { background: #1e293b; transform: translateX(-50%) scale(1.02); }
-    .toast-jump {
-      font-size: 11px; background: #0284c7; color: #fff; padding: 2px 7px;
-      border-radius: 999px; white-space: nowrap;
-    }
-
-    /* Dark Tactical MapLibre Popup */
-    .netwar-popup .maplibregl-popup-content {
-      background: rgba(8, 13, 24, 0.96); border: 1px solid #334155;
-      border-radius: 10px; padding: 12px 14px; box-shadow: 0 10px 28px rgba(0, 0, 0, 0.65);
-    }
-    .netwar-popup .maplibregl-popup-tip { border-top-color: rgba(8, 13, 24, 0.96); }
-    .netwar-popup .maplibregl-popup-close-button { color: #94a3b8; font-size: 16px; padding: 4px 8px; }
-
-    .overlay {
-      position: fixed; inset: 0; background: rgba(2, 6, 23, 0.82);
-      display: flex; align-items: center; justify-content: center; z-index: 50;
-    }
-    .overlay.hidden { display: none; }
-    .modal {
-      background: #0f172a; border: 1px solid #334155; border-radius: 12px;
-      padding: 20px; width: 380px; max-width: 92vw; display: flex; flex-direction: column; gap: 12px;
-    }
-    .modal h2 { font-size: 16px; color: #f8fafc; }
-    .vote-btn { width: 100%; text-align: left; padding: 10px; font-weight: 600; }
-
-    #mobile-bar {
-      display: none; position: fixed; top: 10px; left: 10px; right: 10px;
-      justify-content: space-between; z-index: 25; pointer-events: none;
-    }
-    #mobile-bar button { pointer-events: auto; padding: 8px 14px; font-weight: 700; }
-
-    @media (max-width: 960px) {
-      #mobile-bar { display: flex; }
-      #safezone-banner { top: 52px; font-size: 11px; max-width: 94vw; overflow: hidden; text-overflow: ellipsis; }
-      #map-nav-bar { bottom: 10px; max-width: 94vw; }
-      .panel {
-        display: none; top: 88px; left: 10px !important; right: 10px !important;
-        width: calc(100vw - 20px) !important; max-height: calc(100vh - 150px);
-      }
-      .panel.mobile-open { display: flex; }
-    }
-  </style>
+  <link href="/css/warroom.css" rel="stylesheet" />
 </head>
 <body>
+  <!-- Fullscreen 3D Tactical Map -->
   <div id="map"></div>
 
-  <div id="mobile-bar">
-    <button id="mob-left-btn">☰ Command</button>
-    <button id="mob-right-btn">⚔️ Intel</button>
-  </div>
+  <!-- First-Person Ground POV Visor HUD (ONLY visible in Ground View!) -->
+  <div id="fpv-hud" class="hidden" aria-label="First-Person Ground HUD">
+    <div class="fpv-vignette"></div>
 
-  <div id="safezone-banner" title="Click to fly to Safezone">🛡️ Loading Safezone...</div>
-
-  <!-- 3D Map Navigation Bar -->
-  <div id="map-nav-bar">
-    <button id="btn-3d" class="active">3D Terrain: ON</button>
-    <button id="btn-sat">Satellite: OFF</button>
-    <button id="btn-sfx" class="active">🔊 SFX: ON</button>
-    <button id="btn-fly-americas">Americas</button>
-    <button id="btn-fly-na">North America</button>
-    <button id="btn-fly-sa">South America</button>
-    <button id="btn-fly-me">My Node</button>
-    <button id="btn-fly-sz">Safezone</button>
-  </div>
-
-  <!-- Left HUD -->
-  <div id="hud-left" class="panel">
-    <h1 id="map-title">Netwar // Ground War</h1>
-
-    <button id="admin-toggle">⚡ Admin God Mode: OFF</button>
-    <div id="admin-panel" class="admin-box hidden">
-      <div class="label" style="color:#fbbf24;">Admin Control</div>
-      <div class="hint" style="color:#fde68a;">Click any faction below to act as them. Right-drag to tilt/orbit 3D map.</div>
-      <div class="btn-row">
-        <select id="map-preset-select"></select>
-        <button id="map-switch-btn">Switch Map</button>
+    <!-- Top Sliding Compass Tape with Live Objective & Rival Blips -->
+    <div id="fpv-compass-wrap">
+      <div style="display:flex; align-items:center; gap:6px; pointer-events:auto;">
+        <div id="fpv-compass-label" class="fpv-pov-pill">👁️ GROUND POV</div>
+        <button id="fpv-exit-btn" type="button" class="fpv-exit-pill">🛰️ Satellite View [V]</button>
       </div>
-      <div class="btn-row">
-        <select id="pacing-preset-select"></select>
-        <button id="pacing-switch-btn">Set Pacing</button>
+      <div id="fpv-compass" aria-hidden="true">
+        <div class="fpv-compass-center">▼</div>
+        <div id="fpv-compass-track"></div>
+        <div id="fpv-compass-blips"></div>
       </div>
-      <div class="btn-row">
-        <button id="demo-btn" class="active">Spawn Bot Battle</button>
-        <button id="clear-bots-btn" class="danger">Clear All Bots</button>
-      </div>
-      <button id="admin-resolve-btn" style="display:none;">Force-Resolve Active Vote</button>
+      <div id="fpv-controls-hint" class="fpv-hint">W/S Trudge • A/D Look • Click Ahead • [V] Satellite View</div>
+      <div id="fpv-hijack-banner" class="fpv-hijack-banner hidden">☣️ INFECTED! BLEEDING ENEMY GOO — STAY OUT OF YOUR BASE!</div>
     </div>
 
-    <div>
-      <div class="label">Factions (Turf &bull; Flags &bull; War Chest)</div>
-      <div id="faction-list"></div>
-    </div>
-
-    <div>
-      <div class="label">Streamer Node Tools</div>
-      <div class="btn-row">
-        <button class="tool-btn active" data-tool="moveStreamer">Move My Node</button>
-        <button class="tool-btn" data-tool="spawnBotStreamer" disabled>+ Bot Streamer</button>
-      </div>
-    </div>
-
-    <div>
-      <div class="label">Mod Engineering (War Chest)</div>
-      <div class="hint" style="margin-top:-2px;">Walls (+18 barrier, click 2 pts) steer goo. Nullifiers stack 1&rarr;6 (30&rarr;100%).</div>
-      <div class="btn-row">
-        <button class="tool-btn" data-tool="wall">🧱 Wall ($25)</button>
-        <button class="tool-btn" data-tool="nullifier">Nullifier ($50)</button>
-        <button class="tool-btn" data-tool="shield">Shield ($75)</button>
-        <button class="tool-btn" data-tool="sprayer">Sprayer ($100)</button>
-      </div>
-      <div class="btn-row" style="margin-top:6px;">
-        <button class="tool-btn" data-tool="relay">Relay ($60)</button>
-        <button class="tool-btn" data-tool="erase">Erase Own</button>
-      </div>
-      <button class="tool-btn" data-tool="surge" style="width:100%; margin-top:6px;" disabled>Admin Goo Surge</button>
-    </div>
-
-    <div class="btn-row">
-      <button id="pause-btn">Pause</button>
-      <button id="reset-btn">Reset Round</button>
-    </div>
-  </div>
-
-  <!-- Right HUD -->
-  <div id="hud-right" class="panel">
-    <h1>Identity &amp; Live Clashes</h1>
-    <div id="player-card" style="font-size:13px; line-height:1.5;">Not logged in</div>
-
-    <div>
-      <div class="label">Live Proximity Clashes (Click to Fly)</div>
-      <div id="clash-list"></div>
-    </div>
-
-    <div>
-      <div class="label">Live Chat Fuel (Kick / Twitch / Swarm)</div>
-      <div style="display:flex; flex-direction:column; gap:6px;">
-        <select id="chat-target-select"></select>
-        <div class="btn-row">
-          <select id="chat-platform-select">
-            <option value="kick">Kick</option>
-            <option value="twitch">Twitch</option>
-          </select>
-          <input id="chat-channel-input" placeholder="Slug or Chatroom ID" />
-        </div>
-        <button id="chat-connect-btn" class="active">Connect Live Chat</button>
-        <div class="btn-row">
-          <button id="chat-swarm-btn">Toggle Chat Swarm</button>
-          <button id="chat-test-btn">+1 Chat Pulse</button>
+    <!-- Bottom-Left Live Stream PiP (when Spectator Clicks In to a streamer with Kick/Twitch linked!) -->
+    <div id="fpv-stream-pip" class="hidden">
+      <div class="pip-header">
+        <span id="pip-title" class="pip-title">● LIVE STREAM</span>
+        <div class="pip-actions">
+          <a id="pip-drop-link" class="pip-drop-btn" href="/shop" target="_blank" rel="noopener">💣 Drop</a>
+          <button id="pip-close-btn" type="button" class="pip-close-btn" title="Hide Stream">✕</button>
         </div>
       </div>
+      <div id="pip-frame-wrap" class="pip-frame-wrap"></div>
     </div>
 
-    <div>
-      <div class="label">Diplomacy &amp; War Chest</div>
-      <div style="display:flex; flex-direction:column; gap:6px;">
-        <button id="donate-btn">+$100 Admin War Chest</button>
-        <div class="btn-row">
-          <button id="split-btn" class="danger">Split Faction</button>
-          <button id="merge-btn">Merge</button>
-        </div>
+    <!-- Bottom-Right Tactical Radar Minimap -->
+    <div id="fpv-radar-wrap" title="Local Proximity Radar">
+      <canvas id="fpv-radar" width="152" height="152"></canvas>
+      <div class="fpv-radar-footer">
+        <span id="fpv-radar-heading" class="tnum">000° N</span>
+        <span id="fpv-radar-cta" class="fpv-radar-cta">🛰️ Satellite [V]</span>
       </div>
-    </div>
-
-    <div>
-      <div class="label">Regional Hubs (Click to Fly)</div>
-      <div id="hub-list"></div>
-    </div>
-
-    <div>
-      <div class="label">War &amp; Genealogy Log</div>
-      <div id="genealogy-log"></div>
     </div>
   </div>
 
-  <div id="toast"></div>
+  <!-- 1. Top-Center Broadcast Header -->
+  <header id="broadcast-bar" aria-label="Campaign Broadcast Bar">
+    <div id="bc-day-seg" class="bc-seg bc-day tnum" title="30-Day Season Clock">
+      <span id="bc-day-text">DAY 1 / 30</span>
+      <span id="bc-mult-badge" class="bc-mult hidden">1.0x</span>
+    </div>
+    <span class="bc-divider"></span>
+    <div id="bc-frontier-seg" class="bc-seg bc-frontier tnum" role="button" tabindex="0" title="Click to fly to active Frontier">
+      <span id="bc-frontier-text">FRONTIER --%</span>
+      <span class="frontier-track"><span id="bc-frontier-fill" class="frontier-fill"></span></span>
+    </div>
+    <span class="bc-divider"></span>
+    <div id="bc-hotzone-seg" class="bc-seg bc-hotzone tnum" role="button" tabindex="0" title="Click to fly to Safezone / Hotzone">
+      🛡️ SANCTUARY
+    </div>
+    <span class="bc-divider"></span>
+    <div id="bc-troopers" class="bc-seg bc-troopers tnum" title="Active Viewer Swarm Troopers on the ground">
+      🪖 <span id="bc-troopers-val">0</span>
+    </div>
+    <button id="bc-crate-pill" type="button" class="bc-seg bc-crate-pill hidden tnum" title="Supply Crate active! Click to fly">
+      📦 CRATE
+    </button>
+    <span class="bc-divider"></span>
+    <a id="bc-prize-link" class="bc-seg bc-prize tnum" href="/shop" target="_blank" rel="noopener" title="Viewer Shop & Season Prize Pool">
+      🏆 $<span id="bc-prize-val">0</span>
+    </a>
+  </header>
 
-  <!-- Login / Deploy Modal (hidden by default so viewers land directly in Spectator Mode!) -->
-  <div id="login-modal" class="overlay hidden">
-    <div class="modal">
-      <div style="display:flex; justify-content:space-between; align-items:center;">
-        <h2>Deploy to Netwar Ground War</h2>
-        <button id="close-login-btn" type="button" style="padding:3px 8px; font-size:12px;">✕</button>
+  <!-- 2. Floating Live Clash Broadcast Bar (hidden when no active clash) -->
+  <section id="clash-broadcast" class="hidden" aria-label="Live Clash Broadcast">
+    <div class="clash-header">
+      <span id="cb-side-a" class="clash-side"></span>
+      <span id="cb-center-meta" class="clash-center-meta tnum">⚔️ --s</span>
+      <span id="cb-side-b" class="clash-side" style="justify-content:flex-end;"></span>
+    </div>
+    <div class="clash-bar-wrap">
+      <div id="cb-fill-a" class="clash-fill-a" style="width:50%;"></div>
+      <div id="cb-fill-b" class="clash-fill-b" style="width:50%;"></div>
+      <div id="cb-spark" class="clash-spark" style="left:50%;"></div>
+    </div>
+    <div class="clash-footer">
+      <span id="cb-paid-cap" class="clash-paid-cap tnum">Paid 0/35</span>
+      <div class="clash-actions">
+        <div id="cb-switcher" class="clash-switcher hidden">
+          <button id="cb-prev-btn" type="button" title="Previous Clash">◀</button>
+          <span id="cb-index-label" class="tnum" style="font-size:10px; padding:0 3px;">1/2</span>
+          <button id="cb-next-btn" type="button" title="Next Clash">▶</button>
+        </div>
+        <button id="cb-fly-btn" type="button" class="btn-ghost">📍 Fly</button>
+        <a id="cb-swing-a-link" class="btn-cta-swing" href="/shop" target="_blank" rel="noopener">⚡ Boost A</a>
+        <a id="cb-swing-b-link" class="btn-cta-bomb" href="/shop" target="_blank" rel="noopener">⚡ Boost B</a>
+      </div>
+    </div>
+  </section>
+
+  <!-- 3. Top-Left Compact Live Scoreboard -->
+  <aside id="scoreboard" aria-label="War Standings">
+    <div class="sb-header">
+      <div class="sb-title-wrap">
+        <span class="sb-title">WAR STANDINGS</span>
+        <span id="sb-live-count" class="live-pill tnum"><span class="live-dot"></span>0 LIVE</span>
+      </div>
+      <button id="sb-collapse-btn" class="sb-collapse-btn" type="button" title="Collapse Standings">▾</button>
+    </div>
+    <div class="sb-body">
+      <div id="sb-admin-banner" class="sb-admin-hint hidden">⚡ Admin Mode: Click a faction to act as them</div>
+      <div id="sb-list"></div>
+    </div>
+  </aside>
+
+  <!-- 4. Top-Right Primary CTAs -->
+  <nav id="top-actions" aria-label="Primary Controls">
+    <button id="cta-swarm" class="btn-cta-swarm" type="button" title="Drop onto the ground as a Viewer Trooper (WASD + 1 Goo / 4s)">🪖 <span class="cta-label-full">Join </span>Swarm</button>
+    <a id="cta-bombs" class="btn-cta-bomb" href="/shop" target="_blank" rel="noopener">💣 <span class="cta-label-full">Drop </span>Bombs</a>
+    <button id="cta-join" class="btn-primary" type="button">▶ <span class="cta-label-full">Streamer / Mod</span><span class="cta-label-short">Join</span></button>
+    <button id="cta-identity" class="identity-pill hidden" type="button"></button>
+    <button id="cta-intel" type="button" title="Toggle War Intel Drawer">📜 <span class="cta-label-full">Intel</span></button>
+    <button id="cta-help" class="icon-btn" type="button" title="How to Play &amp; Tactical Hotkeys">?</button>
+    <button id="cta-admin" class="hidden" type="button" title="Toggle Admin War Control">⚡ Admin</button>
+  </nav>
+
+  <!-- Logged-in Profile Popover -->
+  <div id="profile-popover" class="hidden" role="dialog" aria-label="Player Profile">
+    <div class="pop-head">
+      <div>
+        <div style="display:flex; align-items:center; gap:6px;">
+          <strong id="pop-handle" style="font-size:14px;"></strong>
+          <span id="pop-role" class="role-chip"></span>
+        </div>
+        <div id="pop-faction" style="font-size:11.5px; font-weight:700; margin-top:2px;"></div>
+      </div>
+      <button id="pop-close-btn" class="icon-btn btn-ghost" type="button">✕</button>
+    </div>
+
+    <button id="pop-presence-btn" class="btn-primary hidden" type="button" style="width:100%;">🔴 Go LIVE</button>
+
+    <div class="pop-stats tnum">
+      <div class="stat-tile">
+        <span class="micro-label">Flag Status</span>
+        <strong id="pop-flag-status">🚩 Active</strong>
+      </div>
+      <div class="stat-tile">
+        <span class="micro-label">Squad &amp; Chat</span>
+        <strong id="pop-hype-status">1x • 0/s</strong>
+      </div>
+    </div>
+
+    <div id="pop-invite-wrap" class="invite-box hidden">
+      <div>
+        <div class="micro-label" style="color:#fde68a;">Mod Invite Code</div>
+        <div id="pop-invite-code" class="invite-code">------</div>
+      </div>
+      <button id="pop-copy-code-btn" type="button" class="btn-ghost" style="padding:5px 8px; font-size:11px;">📋 Copy</button>
+    </div>
+
+    <div class="pop-links">
+      <a id="pop-overlay-link" class="pop-link" href="#" target="_blank" rel="noopener">🎥 OBS Overlay</a>
+      <a id="pop-shop-link" class="pop-link" href="/shop" target="_blank" rel="noopener">💣 Viewer Shop</a>
+      <a class="pop-link" href="/timelapse" target="_blank" rel="noopener">🎞️ Timelapse</a>
+      <a id="pop-irl-link" class="pop-link" href="#" target="_blank" rel="noopener">📡 IRL GPS</a>
+    </div>
+  </div>
+
+  <!-- Active Vote Minimized Pill -->
+  <button id="vote-mini-pill" class="hidden" type="button">🗳️ Active Faction Vote — Click to Open</button>
+
+  <!-- 5. Contextual Bottom Action Dock (Hidden for Spectators) -->
+  <section id="action-dock" class="hidden" aria-label="Tactical Action Dock">
+    <div id="wall-hint" class="dock-helper hidden">🧱 Wall Tool: Click point A on the map (Esc to cancel)</div>
+    <div class="dock-bar">
+      <!-- Viewer Ground Trooper Actions -->
+      <div id="dock-trooper-group" class="dock-group hidden">
+        <span id="dock-trooper-badge" class="dock-chest-badge" style="color:#86efac; border-color:rgba(34,197,94,0.45);">🪖 TROOPER • +1 Goo / 4s</span>
+        <button id="dock-trooper-stealth-btn" class="dock-tool" type="button" title="Toggle Sleeper Cell Stealth (G): Go Dark (0 goo, invisible) then Go Hot for a +3.0 Ambush Surge!">👻 Go Dark [G]</button>
+        <button id="dock-trooper-pov-btn" class="dock-tool" type="button">🛰️ Satellite [V]</button>
+        <button id="dock-trooper-leave-btn" class="dock-tool btn-danger" type="button">🚪 Leave Swarm</button>
       </div>
 
-      <a id="kick-login-btn" href="/auth/kick" style="text-decoration:none;">
-        <button type="button" style="width:100%; background:#53fc18; border-color:#53fc18; color:#060a12; font-weight:800; padding:10px;">
-          Login with Kick.com
+      <!-- Streamer Actions -->
+      <div id="dock-streamer-group" class="dock-group hidden">
+        <button class="dock-tool tool-btn btn-active" data-tool="moveStreamer" type="button">📍 Move</button>
+        <button id="dock-gps-btn" class="dock-tool" type="button" title="Toggle live real-world GPS tracking (slow-marches to your coordinates, never teleports)">📡 GPS: OFF</button>
+        <button id="dock-presence-btn" class="dock-tool" type="button">🌙 Rest</button>
+        <button id="dock-chat-btn" class="dock-tool" type="button">💬 Chat</button>
+        <button id="dock-diplo-btn" class="dock-tool" type="button">🗡️ Diplomacy</button>
+      </div>
+
+      <span id="dock-sep-1" class="dock-sep hidden"></span>
+
+      <!-- Mod Engineering & Electronic Warfare Actions -->
+      <div id="dock-mod-group" class="dock-group hidden">
+        <button class="dock-tool tool-btn" data-tool="wall" type="button" title="2-Click Barrier Wall">
+          <span class="hk">1</span> 🧱 Wall <span id="cost-wall" class="tnum">($30)</span>
         </button>
-      </a>
-      <div id="kick-status" class="hint" style="display:none; color:#53fc18; font-weight:700;"></div>
+        <button class="dock-tool tool-btn" data-tool="turret" type="button" title="Anti-Goo Turret &amp; Sleeper Sensor">
+          <span class="hk">2</span> 🎯 Turret <span id="cost-turret" class="tnum">($60)</span>
+        </button>
+        <button class="dock-tool tool-btn" data-tool="beacon" type="button" title="Defensive Beacon &amp; Sleeper Sensor">
+          <span class="hk">3</span> 📡 Beacon <span id="cost-beacon" class="tnum">($80)</span>
+        </button>
+        <button class="dock-tool tool-btn" data-tool="jammer" type="button" title="90s Electronic Fog hiding friendly units from enemy Satellite/Radar">
+          <span class="hk">4</span> 🟣 Jammer <span id="cost-jammer" class="tnum">($45)</span>
+        </button>
+        <button class="dock-tool tool-btn" data-tool="decoy" type="button" title="75s Marching Ghost Decoy Streamer bait on enemy radar">
+          <span class="hk">5</span> 👻 Decoy <span id="cost-decoy" class="tnum">($25)</span>
+        </button>
+        <button class="dock-tool tool-btn" data-tool="erase" type="button" title="Erase Own Structure">
+          <span class="hk">6</span> 🧹 Erase
+        </button>
+        <span id="dock-chest-badge" class="dock-chest-badge tnum">Chest: $0</span>
+      </div>
 
-      <input id="handle-input" placeholder="Streamer / Mod Handle" />
+      <span id="dock-sep-2" class="dock-sep hidden"></span>
 
-      <div class="label" style="margin-bottom:-6px;">Select Role</div>
-      <select id="role-select">
-        <option value="streamer">Streamer (Living Node + Flag Carrier)</option>
-        <option value="mod">Moderator (Walls &amp; Base Engineer)</option>
+      <!-- Admin Extra Tools -->
+      <div id="dock-admin-group" class="dock-group hidden">
+        <button class="dock-tool tool-btn" data-tool="spawnBotStreamer" type="button">🤖 + Bot</button>
+        <button class="dock-tool tool-btn" data-tool="surge" type="button">⚡ Goo Surge</button>
+      </div>
+    </div>
+  </section>
+
+  <!-- Chat Fuel Popover -->
+  <div id="chat-popover" class="hidden" role="dialog" aria-label="Chat Fuel Connection">
+    <div class="pop-head">
+      <div>
+        <div class="drawer-title">📡 Live Chat Fuel</div>
+        <div class="hint">Link Kick or Twitch chat to fuel goo &amp; win clashes.</div>
+      </div>
+      <button id="chat-close-btn" class="icon-btn btn-ghost" type="button">✕</button>
+    </div>
+
+    <div class="field">
+      <label for="chat-target-select">Target Streamer Node</label>
+      <select id="chat-target-select"></select>
+    </div>
+
+    <div class="form-row">
+      <select id="chat-platform-select">
+        <option value="kick">Kick</option>
+        <option value="twitch">Twitch</option>
       </select>
+      <input id="chat-channel-input" placeholder="Slug or Chatroom ID" />
+    </div>
 
-      <div class="label" style="margin-bottom:-6px;">Join Existing Faction</div>
-      <select id="faction-select"></select>
+    <button id="chat-connect-btn" class="btn-primary" type="button">Connect Live Chat</button>
 
-      <div id="mod-code-wrap" style="display:none; flex-direction:column; gap:5px;">
-        <div class="label" style="margin-bottom:0; color:#fbbf24;">Mod Invite Code (Ask Your Faction Streamer)</div>
-        <input id="mod-invite-input" placeholder="6-char code e.g. A4F92C" style="text-transform:uppercase;" />
+    <div class="form-row">
+      <button id="chat-swarm-btn" type="button">Toggle Swarm</button>
+      <button id="chat-test-btn" type="button">+1 Chat Pulse</button>
+    </div>
+  </div>
+
+  <!-- 6. Right Slide-Over Intel Drawer (Closed by default) -->
+  <aside id="intel-drawer" class="drawer" aria-label="War Intel Drawer">
+    <div class="drawer-header">
+      <span class="drawer-title">📜 War Intel</span>
+      <button id="intel-close-btn" class="icon-btn btn-ghost" type="button">✕</button>
+    </div>
+    <div class="drawer-tabs">
+      <button class="drawer-tab active" data-intel-tab="roster" type="button">Roster</button>
+      <button class="drawer-tab" data-intel-tab="log" type="button">War Log</button>
+      <button class="drawer-tab" data-intel-tab="cities" type="button">Cities</button>
+    </div>
+    <div id="intel-tab-roster" class="drawer-body"></div>
+    <div id="intel-tab-log" class="drawer-body hidden"></div>
+    <div id="intel-tab-cities" class="drawer-body hidden"></div>
+  </aside>
+
+  <!-- 7. Admin Slide-Over Drawer (Only for isAdmin, Closed by default) -->
+  <aside id="admin-drawer" class="drawer" aria-label="Admin Control Drawer">
+    <div class="drawer-header">
+      <span class="drawer-title" style="color:#fde68a;">⚡ Admin War Room</span>
+      <button id="admin-close-btn" class="icon-btn btn-ghost" type="button">✕</button>
+    </div>
+    <div class="drawer-body">
+      <div class="admin-section amber">
+        <button id="admin-god-toggle" type="button" style="width:100%;">⚡ Admin God Mode: OFF</button>
+        <div id="admin-acting-label" class="hint" style="color:#fde68a;">Acting as: —</div>
       </div>
 
-      <div class="label" style="margin-bottom:-6px;">...OR Found a New Faction</div>
-      <input id="new-faction-input" placeholder="Optional new faction name" />
+      <div class="admin-section">
+        <div class="micro-label">Map Theater &amp; Pacing</div>
+        <div class="form-row">
+          <select id="map-preset-select"></select>
+          <button id="map-switch-btn" type="button">Switch Map</button>
+        </div>
+        <div class="form-row">
+          <select id="pacing-preset-select"></select>
+          <button id="pacing-switch-btn" type="button">Set Pacing</button>
+        </div>
+      </div>
 
-      <button id="login-submit" class="active">Deploy Node</button>
-      <button id="spectate-btn" type="button" style="background:#0f172a; border-color:#475569; color:#cbd5e1;">
-        Continue Watching (Spectator Mode)
-      </button>
+      <div class="admin-section">
+        <div class="micro-label">Frontier Stage Override</div>
+        <div id="frontier-stage-btns" class="stage-btn-grid">
+          <button data-stage="auto" type="button" class="btn-active">Auto</button>
+          <button data-stage="0" type="button">Stg 1</button>
+          <button data-stage="1" type="button">Stg 2</button>
+          <button data-stage="2" type="button">Stg 3</button>
+          <button data-stage="3" type="button">Stg 4</button>
+        </div>
+      </div>
+
+      <div class="admin-section">
+        <div class="micro-label">Campaign Day Simulator (1–30)</div>
+        <div class="form-row">
+          <input id="admin-day-input" type="number" min="1" max="30" value="1" />
+          <button id="admin-day-btn" type="button">Set Day</button>
+        </div>
+      </div>
+
+      <div class="admin-section">
+        <div class="micro-label">Battlefield &amp; Economy</div>
+        <div class="form-row">
+          <button id="admin-demo-btn" class="btn-primary" type="button">Spawn Demo Battle</button>
+          <button id="admin-crate-btn" type="button">📦 Drop Crate</button>
+        </div>
+        <div class="form-row">
+          <button id="admin-clear-bots-btn" class="btn-danger" type="button">Clear Bots</button>
+          <button id="admin-donate-btn" type="button">+$100 War Chest</button>
+        </div>
+        <button id="admin-pause-btn" type="button">Pause Sim</button>
+        <button id="admin-resolve-btn" class="btn-admin-on hidden" type="button">Force-Resolve Active Vote</button>
+        <button id="admin-reset-btn" class="btn-danger" type="button">Reset Season</button>
+      </div>
     </div>
-  </div>
+  </aside>
 
-  <!-- Vote Modal -->
-  <div id="vote-modal" class="overlay hidden">
+  <!-- 8. Bottom-Left Mini War Ticker -->
+  <div id="war-ticker" class="hidden" title="Click to open full War Log"></div>
+
+  <!-- 9. Slim Bottom Map Navigation Bar -->
+  <nav id="map-nav-bar" aria-label="Map Navigation">
+    <button id="btn-pov" type="button" title="Switch between Satellite Overview and First-Person Ground View (V)">🛰️ Satellite</button>
+    <span class="nav-sep"></span>
+    <button id="btn-3d" class="btn-active" type="button" title="Toggle 3D Terrain & Extrusions">3D</button>
+    <button id="btn-sat" class="btn-active" type="button" title="Toggle Satellite Imagery">Sat</button>
+    <button id="btn-sfx" class="btn-active" type="button" title="Toggle Tactical Sound FX">🔊</button>
+    <span class="nav-sep"></span>
+    <div id="region-btns"></div>
+    <span class="nav-sep"></span>
+    <button id="btn-fly-frontier" type="button">Frontier</button>
+    <button id="btn-fly-hotzone" type="button">Hotzone</button>
+    <button id="btn-fly-me" type="button">My Node</button>
+  </nav>
+
+  <!-- Toast Banner -->
+  <div id="toast" role="status" aria-live="polite"></div>
+
+  <!-- 10a. Deploy / Login Modal -->
+  <div id="login-modal" class="overlay hidden" role="dialog" aria-modal="true" aria-label="Join War">
     <div class="modal">
-      <h2 id="vote-title">Proposal</h2>
-      <div id="vote-desc" class="hint"></div>
-      <div id="vote-timer" style="font-size:13px; color:#38bdf8; font-weight:700;"></div>
-      <div id="vote-options" style="display:flex; flex-direction:column; gap:8px;"></div>
-      <div id="vote-status" class="hint"></div>
+      <div class="modal-header">
+        <h2>Deploy to Netwar Ground War</h2>
+        <button id="close-login-btn" class="icon-btn btn-ghost" type="button">✕</button>
+      </div>
+
+      <a id="kick-login-link" href="/auth/kick" style="text-decoration:none;">
+        <button class="btn-kick" type="button">Login with Kick.com</button>
+      </a>
+      <div id="kick-status" class="hint hidden" style="color:#53fc18; font-weight:700;"></div>
+
+      <div class="field">
+        <label for="handle-input">Streamer / Mod Handle</label>
+        <input id="handle-input" maxlength="24" placeholder="Enter your handle" autocomplete="username" />
+      </div>
+
+      <div class="field">
+        <label for="role-select">Role</label>
+        <select id="role-select">
+          <option value="trooper">🪖 Viewer Trooper (WASD Swarm • +1 Goo / 4s)</option>
+          <option value="streamer">Streamer (Living Node + Flag Carrier)</option>
+          <option value="mod">Moderator (Satellite View + Walls &amp; Towers)</option>
+        </select>
+      </div>
+
+      <div class="field">
+        <label for="faction-select">Join Existing Faction</label>
+        <select id="faction-select"></select>
+      </div>
+
+      <div id="mod-code-wrap" class="field hidden">
+        <label for="mod-invite-input" style="color:#fde68a;">Mod Invite Code (Ask Your Faction Streamer)</label>
+        <input id="mod-invite-input" maxlength="10" placeholder="6-char code e.g. A4F92C" style="text-transform:uppercase;" />
+      </div>
+
+      <div class="field">
+        <label for="new-faction-input">...Or Found a New Faction (Optional)</label>
+        <input id="new-faction-input" maxlength="24" placeholder="New faction name (gets starter War Chest)" />
+      </div>
+
+      <button id="login-submit" class="btn-primary" type="button" style="padding:10px;">▶ Deploy Node</button>
+      <button id="spectate-btn" class="btn-ghost" type="button">Continue Watching (Spectator Mode)</button>
     </div>
   </div>
 
-  <!-- Victory Modal -->
-  <div id="victory-modal" class="overlay hidden">
+  <!-- 10b. Diplomacy Modal (Betray / Split / Merge — Zero window.prompt!) -->
+  <div id="diplomacy-modal" class="overlay hidden" role="dialog" aria-modal="true" aria-label="Faction Diplomacy">
+    <div class="modal">
+      <div class="modal-header">
+        <h2>🗡️ Faction Diplomacy</h2>
+        <button id="diplo-close-btn" class="icon-btn btn-ghost" type="button">✕</button>
+      </div>
+
+      <div class="diplo-tabs">
+        <button class="btn-active" data-diplo-tab="betray" type="button">🗡️ Betray</button>
+        <button data-diplo-tab="pact" type="button">🤝 24h Pact</button>
+        <button data-diplo-tab="split" type="button">⚡ Split</button>
+        <button data-diplo-tab="merge" type="button">🏛️ Merge</button>
+      </div>
+
+      <!-- 24-Hour Coalition Pact ("Enemy of My Enemy") -->
+      <div id="diplo-pane-pact" class="diplo-pane hidden">
+        <div class="hint">
+          <strong style="color:#67e8f9;">Coalition Pact (24h):</strong> Peaceful shared goo borders, zero movement drag across each other's turf, and no clashes — unite against the #1 Crown Empire (or break it anytime!).
+        </div>
+        <div id="pact-status-box" class="hint">No active Coalition Pact.</div>
+        <form id="pact-form" class="form-col" style="gap:8px;">
+          <div class="field">
+            <label for="pact-target-select">Offer / Accept Pact With</label>
+            <select id="pact-target-select"></select>
+          </div>
+          <button type="submit" class="btn-primary" style="padding:10px;">🤝 Offer / Accept 24h Pact</button>
+        </form>
+        <button id="pact-break-btn" type="button" class="btn-danger hidden" style="padding:10px;">💔 Break Coalition Pact (Backstab!)</button>
+      </div>
+
+      <!-- Betrayal (Order 66) -->
+      <form id="diplo-pane-betray" class="diplo-pane">
+        <div class="hint">
+          <strong style="color:#fde68a;">Order 66 Betrayal:</strong> Instantly break away from your faction, flip surrounding turf to your new rebel banner, and trigger a broadcast alert!
+        </div>
+        <div class="field">
+          <label for="betray-name-input">New Rebel Faction Name</label>
+          <input id="betray-name-input" maxlength="24" placeholder="e.g. Iron Renegades" required />
+        </div>
+        <button type="submit" class="btn-danger" style="padding:10px;">🗡️ Execute Betrayal</button>
+      </form>
+
+      <!-- Propose Split -->
+      <form id="diplo-pane-split" class="diplo-pane hidden">
+        <div class="hint">
+          Call a faction-wide schism vote to divide territory into 2–4 splinter factions.
+        </div>
+        <div class="field">
+          <label for="split-names-input">Splinter Faction Names (2–4, comma-separated)</label>
+          <input id="split-names-input" placeholder="Splinter North, Splinter South" required />
+        </div>
+        <button type="submit" class="btn-primary" style="padding:10px;">⚡ Call Schism Vote</button>
+      </form>
+
+      <!-- Propose Merge -->
+      <form id="diplo-pane-merge" class="diplo-pane hidden">
+        <div class="hint">
+          Propose uniting your faction with a rival into one super-faction (requires majority vote).
+        </div>
+        <div class="field">
+          <label for="merge-target-select">Target Faction</label>
+          <select id="merge-target-select"></select>
+        </div>
+        <div class="field">
+          <label for="merge-name-input">United Faction Name</label>
+          <input id="merge-name-input" maxlength="24" placeholder="e.g. Crimson Vanguard" required />
+        </div>
+        <button type="submit" class="btn-primary" style="padding:10px;">🤝 Call Merge Vote</button>
+      </form>
+    </div>
+  </div>
+
+  <!-- 10c. Active Vote Modal -->
+  <div id="vote-modal" class="overlay hidden" role="dialog" aria-modal="true" aria-label="Active Faction Vote">
+    <div class="modal">
+      <div class="modal-header">
+        <h2 id="vote-title">Faction Proposal</h2>
+        <button id="vote-minimize-btn" class="icon-btn btn-ghost" type="button" title="Minimize Vote">—</button>
+      </div>
+      <div id="vote-desc" class="hint"></div>
+      <div id="vote-timer" class="tnum" style="font-size:13px; color:#38bdf8; font-weight:800;"></div>
+      <div id="vote-options" class="form-col" style="gap:8px;"></div>
+      <div id="vote-status" class="hint tnum"></div>
+      <button id="vote-admin-resolve-btn" class="btn-admin-on hidden" type="button">⚡ Force-Resolve Vote (Admin)</button>
+    </div>
+  </div>
+
+  <!-- 10d. Victory Modal -->
+  <div id="victory-modal" class="overlay hidden" role="dialog" aria-modal="true" aria-label="Season Victory">
     <div class="modal" style="text-align:center;">
-      <h2 id="victory-title">VICTORY</h2>
-      <div id="victory-sub" style="font-size:14px; color:#cbd5e1;"></div>
-      <div id="victory-timer" class="hint"></div>
-      <a href="/timelapse" target="_blank" style="text-decoration:none;">
-        <button type="button" class="active" style="width:100%; padding:10px; font-weight:700;">
-          Watch &amp; Export Round Timelapse &#8599;
+      <div class="micro-label" style="color:#fde68a;">SEASON CHAMPION</div>
+      <h2 id="victory-title" style="font-size:20px;">VICTORY</h2>
+      <div id="victory-sub" style="font-size:13.5px; color:#cbd5e1; line-height:1.45;"></div>
+      <div id="victory-timer" class="hint tnum"></div>
+      <a href="/timelapse" target="_blank" rel="noopener" style="text-decoration:none;">
+        <button type="button" class="btn-primary" style="width:100%; padding:10px;">
+          🎞️ Watch &amp; Export Round Timelapse ↗
         </button>
       </a>
+    </div>
+  </div>
+
+  <!-- 10e. Lightweight Confirm Modal (Replaces window.confirm) -->
+  <div id="confirm-modal" class="overlay hidden" role="dialog" aria-modal="true" aria-label="Confirm Action">
+    <div class="modal" style="width:360px;">
+      <h2 id="confirm-title">Confirm Action</h2>
+      <div id="confirm-body" class="hint" style="font-size:12.5px; color:#cbd5e1;"></div>
+      <div class="confirm-actions">
+        <button id="confirm-cancel-btn" class="btn-ghost" type="button">Cancel</button>
+        <button id="confirm-ok-btn" class="btn-danger" type="button">Confirm</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 10f. How to Play & Tactical Field Manual Modal -->
+  <div id="help-modal" class="overlay hidden" role="dialog" aria-modal="true" aria-label="How to Play">
+    <div class="modal help-modal-card">
+      <div class="modal-header">
+        <h2>🧭 Netwar Ground War — Field Manual</h2>
+        <button id="help-close-btn" class="icon-btn btn-ghost" type="button">✕</button>
+      </div>
+
+      <div class="micro-label">4 Battlefield Roles</div>
+      <div class="help-grid">
+        <div class="help-card">
+          <div class="help-card-title">🛰️ Spectator Satellite</div>
+          <p>Free-roam 3D tactical overview. Click any streamer spire to ride along in Ground POV with live stream PiP, or drop bombs from the Viewer Shop to swing clashes.</p>
+        </div>
+        <div class="help-card">
+          <div class="help-card-title">🪖 Viewer Ground Trooper</div>
+          <p>Drop directly onto the map to raid (+1 goo / 4s) and form 360° encirclements. Press <strong>G</strong> to <strong>Go Dark</strong> (invisible sleeper) then Go Hot for an ambush surge!</p>
+        </div>
+        <div class="help-card">
+          <div class="help-card-title">🎥 Streamer Ground POV</div>
+          <p>Locked boots-on-the-ground for true fog-of-war. Link Kick/Twitch chat for hype fuel, track IRL GPS, forge 24h Coalition Pacts, or execute an Order 66 Betrayal.</p>
+        </div>
+        <div class="help-card">
+          <div class="help-card-title">🛠️ Mod War Chest &amp; EW</div>
+          <p>Command from Satellite View: spend faction War Chest on 2-click Fortress Walls, Anti-Goo Turrets, Sensor Beacons, Signal Jammers, and Ghost Decoys.</p>
+        </div>
+      </div>
+
+      <div class="micro-label">Key Mechanics</div>
+      <div class="help-grid">
+        <div class="help-card accent-cyan">
+          <div class="help-card-title">🌊 Goo &amp; Dam-Break Walls</div>
+          <p>Liquid goo flows across terrain and floods breaches. Fortress walls hold back enemy tides until damaged to 0 HP—when a wall shatters, built-up pressure floods through!</p>
+        </div>
+        <div class="help-card accent-gold">
+          <div class="help-card-title">📦 Golden Contested Crates</div>
+          <p>Tall golden sky beacons mark active Supply Crates. Hold 75% surrounding turf uncontested to claim <strong>+$150 War Chest</strong>, +100 pts, and a massive goo surge.</p>
+        </div>
+        <div class="help-card accent-rose">
+          <div class="help-card-title">⚡ 360° Swarm Encirclement</div>
+          <p>Flanking an enemy from 2 sides triggers <strong>⚠️ PINCER (1.35x)</strong> clash push; surrounding them from all sides triggers <strong>⚡ SURROUNDED (1.75x)</strong> and pins movement!</p>
+        </div>
+        <div class="help-card accent-rose">
+          <div class="help-card-title">☣️ 10m Infected Flag Hijack</div>
+          <p>Lose a clash and your flag is hijacked—for 10 minutes you bleed the <strong>enemy's goo</strong>! Stay out of your own base until the infection clears.</p>
+        </div>
+      </div>
+
+      <div class="micro-label">Tactical Hotkeys</div>
+      <div class="help-hotkeys">
+        <span class="hk-chip"><kbd>W A S D</kbd> / <kbd>Arrows</kbd> Move &amp; Look (Ground POV)</span>
+        <span class="hk-chip"><kbd>V</kbd> Toggle Ground / Satellite</span>
+        <span class="hk-chip"><kbd>G</kbd> Trooper Go Dark / Go Hot</span>
+        <span class="hk-chip"><kbd>1</kbd>–<kbd>6</kbd> Mod Build &amp; EW Tools</span>
+        <span class="hk-chip"><kbd>Esc</kbd> Cancel / Close / Exit POV</span>
+      </div>
     </div>
   </div>
 
