@@ -5,6 +5,17 @@ import { sfx } from './sfx.js';
 const socket = io();
 const $ = (id) => document.getElementById(id);
 
+// --- Capture ?ref= Referral Handle on Boot ---
+try {
+  const _bootRef = (new URLSearchParams(window.location.search).get('ref') || '')
+    .replace(/^@/, '')
+    .trim()
+    .slice(0, 24);
+  if (_bootRef) localStorage.setItem('netwar_ref', _bootRef);
+} catch {
+  // ignore storage errors in restricted contexts
+}
+
 // --- Core Client State ---
 let worldFactions = {};
 let worldPlayers = [];
@@ -13,6 +24,9 @@ let worldHubs = [];
 let worldCrates = [];
 let worldJammers = [];
 let worldTroopers = [];
+let worldBounties = [];
+let worldStripeEnabled = false;
+let worldRevenueSummary = null;
 let worldPacts = { active: [], pending: [] };
 let worldGenealogy = [];
 let worldRecentDrops = [];
@@ -84,6 +98,38 @@ function getEffectiveFactionId() {
 function formatMoney(n) {
   const val = Math.round(Number(n) || 0);
   return val.toLocaleString();
+}
+
+function formatUsd(dollars) {
+  const val = Number(dollars) || 0;
+  return `$${val.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+}
+
+function getBountyDollars(b) {
+  if (!b) return 0;
+  if (b.amount != null && Number.isFinite(Number(b.amount))) return Number(b.amount);
+  if (b.amountDollars != null && Number.isFinite(Number(b.amountDollars))) return Number(b.amountDollars);
+  if (b.amountCents != null && Number.isFinite(Number(b.amountCents))) return Number(b.amountCents) / 100;
+  if (b.amount_cents != null && Number.isFinite(Number(b.amount_cents))) return Number(b.amount_cents) / 100;
+  return 0;
+}
+
+function getActiveBountiesSorted() {
+  return (worldBounties || [])
+    .filter((b) => b && (!b.status || b.status === 'active' || b.status === 'open'))
+    .slice()
+    .sort((a, b) => getBountyDollars(b) - getBountyDollars(a));
+}
+
+function readRevDollars(summary, centsKeys, dollarKeys) {
+  if (!summary) return 0;
+  for (const k of centsKeys) {
+    if (summary[k] != null && Number.isFinite(Number(summary[k]))) return Number(summary[k]) / 100;
+  }
+  for (const k of dollarKeys) {
+    if (summary[k] != null && Number.isFinite(Number(summary[k]))) return Number(summary[k]);
+  }
+  return 0;
 }
 
 function formatRelativeTime(ts) {
@@ -298,9 +344,10 @@ function updatePovButtonUI() {
     const pill = $('fpv-compass-label');
     const hint = $('fpv-controls-hint');
     if (pill) {
+      const trooperStar = target?.hasSwarmPass ? '⭐ ' : '';
       pill.textContent =
         myTrooper && target && String(myTrooper.id) === String(target.id)
-          ? `🪖 SWARM TROOPER • ${target.handle} (+1 Goo / 4s)`
+          ? `🪖 SWARM TROOPER • ${trooperStar}${target.handle} (+1 Goo / 4s)`
           : isOwn
             ? `👁️ ON THE GROUND • ${target.handle}`
             : `👁️ CLICKED IN • ${target?.handle || 'Node'}`;
@@ -774,6 +821,24 @@ function renderBroadcastBar() {
     }
   }
 
+  const bountyPill = $('bc-bounty-pill');
+  if (bountyPill) {
+    const activeBounties = getActiveBountiesSorted();
+    if (activeBounties.length > 0) {
+      const top = activeBounties[0];
+      const totalAmt = activeBounties.reduce((acc, b) => acc + getBountyDollars(b), 0);
+      const topHandle = top.targetHandle || top.target_handle || 'Rival';
+      bountyPill.textContent = `💀 $${formatMoney(totalAmt)} BOUNTY`;
+      bountyPill.title =
+        activeBounties.length > 1
+          ? `${activeBounties.length} Active Hit Contracts ($${formatMoney(totalAmt)} total — top target: ${topHandle}). Click to fly!`
+          : `$${formatMoney(getBountyDollars(top))} Hit Contract on ${topHandle}. Click to fly!`;
+      bountyPill.classList.remove('hidden');
+    } else {
+      bountyPill.classList.add('hidden');
+    }
+  }
+
   const prize = worldCampaign?.prizePool ?? worldPrizePool ?? 0;
   $('bc-prize-val').textContent = formatMoney(prize);
   const prizeLink = $('bc-prize-link');
@@ -1010,10 +1075,11 @@ function renderTopActions() {
     idBtn.classList.remove('hidden');
     const fac = worldFactions[myTrooper.faction_id];
     const col = safeColor(fac?.color, '#4ade80');
+    const starPrefix = myTrooper.hasSwarmPass ? '⭐ ' : '';
     idBtn.innerHTML = `
       <span class="swatch" style="background:${col}; color:${col};"></span>
-      <span>🪖 ${escapeHtml(myTrooper.handle)}</span>
-      <span class="role-chip" style="color:#4ade80;">SWARM</span>
+      <span>🪖 ${starPrefix}${escapeHtml(myTrooper.handle)}</span>
+      <span class="role-chip" style="color:${myTrooper.hasSwarmPass ? '#fde68a' : '#4ade80'};">${myTrooper.hasSwarmPass ? 'VETERAN' : 'SWARM'}</span>
     `;
     return;
   }
@@ -1072,6 +1138,10 @@ function renderProfilePopover() {
   const stolenTxt = me.stolenFlags?.length ? ` (+${me.stolenFlags.length} 🏆)` : '';
   $('pop-flag-status').textContent = `${flagTxt}${stolenTxt}`;
   $('pop-hype-status').textContent = `${me.gangMult || 1}x Squad • ${me.chatHype || 0}/s Chat`;
+  const earningsEl = $('pop-earnings');
+  if (earningsEl) {
+    earningsEl.textContent = `$${((me.earningsCents || 0) / 100).toFixed(2)}`;
+  }
 
   const invWrap = $('pop-invite-wrap');
   if (myModInviteCode) {
@@ -1495,6 +1565,33 @@ function renderAdminDrawer() {
   if (dayInput && document.activeElement !== dayInput) {
     dayInput.value = String(worldCampaign?.day || 1);
   }
+
+  const stripeBadge = $('admin-stripe-mode');
+  if (stripeBadge) {
+    stripeBadge.textContent = worldStripeEnabled ? 'Stripe LIVE' : 'Beta Credits';
+    stripeBadge.className = `rev-mode-badge ${worldStripeEnabled ? 'live' : 'beta'}`;
+  }
+
+  const gross = readRevDollars(worldRevenueSummary, ['grossCents', 'totalGrossCents', 'gross_cents'], ['gross', 'grossDollars']);
+  const streamersOwed = readRevDollars(
+    worldRevenueSummary,
+    ['streamerPayoutsCents', 'streamersOwedCents', 'streamerOwedCents', 'streamerPayoutCents', 'streamerCents', 'streamers_owed_cents'],
+    ['streamersOwed', 'streamerOwed', 'streamers']
+  );
+  const poolCut = readRevDollars(
+    worldRevenueSummary,
+    ['prizePoolCents', 'poolCents', 'prize_pool_cents'],
+    ['prizePool', 'pool']
+  );
+  const platformCut = readRevDollars(
+    worldRevenueSummary,
+    ['platformCents', 'platformCutCents', 'hostCents', 'platform_cents'],
+    ['platformCut', 'platform', 'host']
+  );
+  if ($('admin-rev-gross')) $('admin-rev-gross').textContent = formatUsd(gross);
+  if ($('admin-rev-streamers')) $('admin-rev-streamers').textContent = formatUsd(streamersOwed);
+  if ($('admin-rev-pool')) $('admin-rev-pool').textContent = formatUsd(poolCut);
+  if ($('admin-rev-platform')) $('admin-rev-platform').textContent = formatUsd(platformCut);
 }
 
 function toggleAdminDrawer(forceState = null) {
@@ -1721,6 +1818,9 @@ function applyMeta(payload) {
   if (payload.genealogy) worldGenealogy = payload.genealogy;
   if (payload.recentDrops) worldRecentDrops = payload.recentDrops;
   if (payload.pacts) worldPacts = payload.pacts;
+  if (Array.isArray(payload.bounties)) worldBounties = payload.bounties;
+  if ('stripeEnabled' in payload) worldStripeEnabled = Boolean(payload.stripeEnabled);
+  if (payload.revenueSummary) worldRevenueSummary = payload.revenueSummary;
   currentProposal = payload.proposal || null;
 
   renderBroadcastBar();
@@ -1915,6 +2015,13 @@ socket.on('tick', (data) => {
   if (data.campaign) {
     worldCampaign = data.campaign;
     if (data.campaign.frontier) syncFrontier(data.campaign.frontier);
+  }
+  if (Array.isArray(data.bounties)) {
+    worldBounties = data.bounties;
+  }
+  if (data.revenueSummary) {
+    worldRevenueSummary = data.revenueSummary;
+    if (isAdmin && $('admin-drawer')?.classList.contains('open')) renderAdminDrawer();
   }
 
   renderBroadcastBar();
@@ -2114,6 +2221,26 @@ onClick('bc-crate-pill', () => {
   scene.flyToGrid(c.x, c.y, 6.8);
 });
 
+onClick('bc-bounty-pill', () => {
+  const activeBounties = getActiveBountiesSorted();
+  if (!activeBounties.length) {
+    window.open('/shop?tab=bounty', '_blank', 'noopener');
+    return;
+  }
+  const top = activeBounties[0];
+  const topHandle = String(top.targetHandle || top.target_handle || '');
+  const target = worldPlayers.find(
+    (p) => p && p.role === 'streamer' && !p.isDecoy && String(p.handle || '').toLowerCase() === topHandle.toLowerCase()
+  );
+  if (target && target.x != null && target.y != null && !isStreamerGroundLocked()) {
+    scene.flyToGrid(target.x, target.y, 6.4);
+    showToast(`💀 $${formatMoney(getBountyDollars(top))} Hit Contract on ${target.handle}! Capture their flag to claim 70%.`);
+    return;
+  }
+  const qs = topHandle ? `?tab=bounty&target=${encodeURIComponent(topHandle)}` : '?tab=bounty';
+  window.open(`/shop${qs}`, '_blank', 'noopener');
+});
+
 onClick('cb-prev-btn', () => {
   activeClashIdx = (activeClashIdx - 1 + worldClashes.length) % Math.max(1, worldClashes.length);
   renderClashBroadcast();
@@ -2287,6 +2414,17 @@ function submitSwarmJoin() {
 function openSwarmModal() {
   const search = $('swarm-search-input');
   if (search) search.value = '';
+  try {
+    const savedRef = (localStorage.getItem('netwar_ref') || '').replace(/^@/, '').trim().toLowerCase();
+    if (savedRef) {
+      const refStreamer = worldPlayers.find(
+        (p) => p && p.role === 'streamer' && !p.isDecoy && String(p.handle || '').toLowerCase() === savedRef
+      );
+      if (refStreamer) swarmSelectedStreamerId = refStreamer.id;
+    }
+  } catch {
+    // ignore storage errors
+  }
   renderSwarmStreamerList();
   $('swarm-modal')?.classList.remove('hidden');
   setTimeout(() => search?.focus(), 30);
@@ -2368,6 +2506,17 @@ onClick('pop-copy-code-btn', async () => {
   } catch {
     showToast(`Mod Invite Code: ${myModInviteCode}`);
   }
+});
+
+onClick('pop-copy-ref-btn', async () => {
+  if (!me?.handle) return;
+  const refUrl = `${window.location.origin}/?ref=${encodeURIComponent(me.handle)}`;
+  try {
+    await navigator.clipboard.writeText(refUrl);
+  } catch {
+    // clipboard may be blocked in non-HTTPS contexts
+  }
+  showToast('🔗 Referral link copied! Share in chat to grow your Swarm & earn 20% on Swarm Passes!');
 });
 
 onClick('cta-intel', () => toggleIntelDrawer());

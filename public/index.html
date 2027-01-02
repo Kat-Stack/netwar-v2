@@ -74,6 +74,9 @@
     <button id="bc-crate-pill" type="button" class="bc-seg bc-crate-pill hidden tnum" title="Supply Crate active! Click to fly">
       📦 CRATE
     </button>
+    <button id="bc-bounty-pill" type="button" class="bc-seg bc-bounty-pill hidden tnum" title="Active Hit Contract! Click to fly or open Bounty Board">
+      💀 $0 BOUNTY
+    </button>
     <span class="bc-divider"></span>
     <a id="bc-prize-link" class="bc-seg bc-prize tnum" href="/shop" target="_blank" rel="noopener" title="Viewer Shop & Season Prize Pool">
       🏆 $<span id="bc-prize-val">0</span>
@@ -157,7 +160,13 @@
         <span class="micro-label">Squad &amp; Chat</span>
         <strong id="pop-hype-status">1x • 0/s</strong>
       </div>
+      <div class="stat-tile stat-tile-earnings">
+        <span class="micro-label">💵 Est. Earnings</span>
+        <strong id="pop-earnings">$0.00</strong>
+      </div>
     </div>
+
+    <button id="pop-copy-ref-btn" class="btn-ref-copy" type="button" style="width:100%;">🔗 Copy Referral Link</button>
 
     <div id="pop-invite-wrap" class="invite-box hidden">
       <div>
@@ -337,6 +346,32 @@
         <button id="admin-pause-btn" type="button">Pause Sim</button>
         <button id="admin-resolve-btn" class="btn-admin-on hidden" type="button">Force-Resolve Active Vote</button>
         <button id="admin-reset-btn" class="btn-danger" type="button">Reset Season</button>
+      </div>
+
+      <div class="admin-section revenue-card">
+        <div class="rev-head">
+          <span class="micro-label">💰 REVENUE &amp; PAYOUTS</span>
+          <span id="admin-stripe-mode" class="rev-mode-badge beta">Beta Credits</span>
+        </div>
+        <div class="rev-grid tnum">
+          <div class="rev-tile">
+            <span class="micro-label">Gross</span>
+            <strong id="admin-rev-gross">$0.00</strong>
+          </div>
+          <div class="rev-tile">
+            <span class="micro-label">Streamers Owed</span>
+            <strong id="admin-rev-streamers">$0.00</strong>
+          </div>
+          <div class="rev-tile">
+            <span class="micro-label">Prize Pool</span>
+            <strong id="admin-rev-pool">$0.00</strong>
+          </div>
+          <div class="rev-tile">
+            <span class="micro-label">Platform Cut</span>
+            <strong id="admin-rev-platform">$0.00</strong>
+          </div>
+        </div>
+        <a id="admin-export-payouts-link" class="rev-export-btn" href="/api/admin/payouts.csv" target="_blank" rel="noopener">⬇ Export Payouts CSV</a>
       </div>
     </div>
   </aside>

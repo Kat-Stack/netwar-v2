@@ -111,7 +111,7 @@ export class TrooperSystem {
     return n;
   }
 
-  enlist({ socketId, ip = 'local', handle, factionId, state, spawnPos = null }) {
+  enlist({ socketId, ip = 'local', handle, factionId, state, spawnPos = null, hasSwarmPass = false }) {
     const existing = this.troopers.get(socketId);
     if (existing) this.troopers.delete(socketId);
 
@@ -168,7 +168,8 @@ export class TrooperSystem {
       lastGoHotAt: 0,
       emitTickOffset: Math.floor(Math.random() * (CONFIG.TROOPER_EMIT_TICKS || 10)),
       lastInputAt: now,
-      lastEmitAt: 0
+      lastEmitAt: 0,
+      hasSwarmPass: Boolean(hasSwarmPass)
     };
 
     this.troopers.set(socketId, trooper);
@@ -177,6 +178,13 @@ export class TrooperSystem {
 
   leave(socketId) {
     return this.troopers.delete(socketId);
+  }
+
+  setSwarmPass(socketId, enabled = true) {
+    const t = this.troopers.get(socketId);
+    if (!t) return false;
+    t.hasSwarmPass = Boolean(enabled);
+    return true;
   }
 
   /**
@@ -382,6 +390,7 @@ export class TrooperSystem {
         stealth: Boolean(t.stealth),
         detected: Boolean(t.detected),
         isBot: Boolean(t.isBot),
+        hasSwarmPass: Boolean(t.hasSwarmPass),
         lastEmitAt: t.lastEmitAt
       });
     }

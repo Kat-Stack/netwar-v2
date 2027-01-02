@@ -1,6 +1,10 @@
-// Balanced 8-item Viewer Companion Shop catalog ($5–$40).
+// Balanced Viewer Companion Shop catalog ($5–$40) + Zero-P2W Season 1 Swarm Pass & Hit Contract Bounties.
 // Anti-P2W: No map-deleting nukes, per-target cooldowns, and paid Clash swings are hard-capped at ±35/side.
 // Free chat + map turf always decide the war; shop drops create dramatic swings, breaches & escapes!
+// Transparent 3-way revenue splits:
+//   - Help drops:     50% Streamer / 30% Prize Pool / 20% Platform
+//   - Sabotage drops: 25% Victim Hazard Pay / 50% Prize Pool / 25% Platform
+//   - Swarm Pass:     20% Referring Streamer / 30% Prize Pool / 50% Platform
 export const ITEMS = [
   // --- HELP YOUR STREAMER (side: 'help') ---
   {
@@ -11,7 +15,9 @@ export const ITEMS = [
     category: 'defensive',
     price: 5,
     warChestSplit: 0.5,
-    prizePoolSplit: 0.5,
+    streamerSplit: 0.50,
+    prizePoolSplit: 0.30,
+    platformSplit: 0.20,
     clashSwing: 6,
     cooldownMs: 15_000,
     requiresLive: true,
@@ -27,7 +33,9 @@ export const ITEMS = [
     category: 'defensive',
     price: 10,
     warChestSplit: 0.5,
-    prizePoolSplit: 0.5,
+    streamerSplit: 0.50,
+    prizePoolSplit: 0.30,
+    platformSplit: 0.20,
     clashSwing: 10,
     cooldownMs: 20_000,
     requiresLive: true,
@@ -43,7 +51,9 @@ export const ITEMS = [
     category: 'defensive',
     price: 12,
     warChestSplit: 0.5,
-    prizePoolSplit: 0.5,
+    streamerSplit: 0.50,
+    prizePoolSplit: 0.30,
+    platformSplit: 0.20,
     clashSwing: 8,
     cooldownMs: 30_000,
     requiresLive: true,
@@ -59,7 +69,9 @@ export const ITEMS = [
     category: 'economy',
     price: 20,
     warChestSplit: 0.8,
-    prizePoolSplit: 0.2,
+    streamerSplit: 0.50,
+    prizePoolSplit: 0.30,
+    platformSplit: 0.20,
     clashSwing: 5,
     cooldownMs: 10_000,
     requiresLive: false,
@@ -75,7 +87,9 @@ export const ITEMS = [
     category: 'defensive',
     price: 25,
     warChestSplit: 0.5,
-    prizePoolSplit: 0.5,
+    streamerSplit: 0.50,
+    prizePoolSplit: 0.30,
+    platformSplit: 0.20,
     clashSwing: 14,
     cooldownMs: 60_000,
     requiresLive: true,
@@ -91,7 +105,9 @@ export const ITEMS = [
     category: 'capturable',
     price: 40,
     warChestSplit: 0.4,
-    prizePoolSplit: 0.6,
+    streamerSplit: 0.50,
+    prizePoolSplit: 0.30,
+    platformSplit: 0.20,
     clashSwing: 15,
     cooldownMs: 90_000,
     requiresLive: true,
@@ -100,7 +116,7 @@ export const ITEMS = [
     effect: { type: 'structure', structureType: 'mesh_node' }
   },
 
-  // --- SABOTAGE A RIVAL (side: 'sabotage') ---
+  // --- SABOTAGE A RIVAL (side: 'sabotage' — 25% Victim Hazard Pay!) ---
   {
     id: 'emp_snare',
     name: 'EMP Snare',
@@ -109,7 +125,9 @@ export const ITEMS = [
     category: 'offensive',
     price: 8,
     warChestSplit: 0.0,
-    prizePoolSplit: 1.0,
+    streamerSplit: 0.25,
+    prizePoolSplit: 0.50,
+    platformSplit: 0.25,
     clashSwing: 8,
     cooldownMs: 30_000,
     requiresLive: true,
@@ -125,15 +143,58 @@ export const ITEMS = [
     category: 'offensive',
     price: 15,
     warChestSplit: 0.0,
-    prizePoolSplit: 1.0,
+    streamerSplit: 0.25,
+    prizePoolSplit: 0.50,
+    platformSplit: 0.25,
     clashSwing: 12,
     cooldownMs: 35_000,
     requiresLive: false,
     badge: 'Splits Walls • Kills Jammers • Flood Wave',
     desc: 'Precision strike (radius 4) that blows holes straight through rival Walls (unleashing dammed goo in a flood wave!) and knocks out enemy EW Signal Jammers. (Blocked by Aegis Dome.)',
     effect: { type: 'bunker_buster', radius: 4, oozeDmg: 10, structDmg: 100 }
+  },
+
+  // --- ZERO-P2W COSMETIC PASS (side: 'cosmetic') ---
+  {
+    id: 'swarm_pass',
+    name: 'Season 1 Swarm Pass',
+    icon: '⭐',
+    side: 'cosmetic',
+    category: 'cosmetic',
+    price: 5,
+    warChestSplit: 0,
+    streamerSplit: 0.20,
+    prizePoolSplit: 0.30,
+    platformSplit: 0.50,
+    clashSwing: 0,
+    cooldownMs: 5000,
+    requiresLive: false,
+    badge: 'Zero-P2W Cosmetic • ⭐ Veteran Flair',
+    desc: 'Unlocks permanent Season 1 ⭐ Veteran Trooper badge, golden radar halo, and custom Go Hot ambush callout. 20% goes to your referring streamer!',
+    effect: { type: 'swarm_pass' }
   }
 ];
+
+export const BOUNTY_TIERS = [25, 50, 100];
+export const BOUNTY_SPLITS = { hunter: 0.70, prizePool: 0.15, platform: 0.15 };
+
+/**
+ * Computes exact integer cent splits with any rounding remainder allocated to platformCents
+ * so that `streamerCents + prizePoolCents + platformCents === grossCents` strictly.
+ */
+export function computeSplitCents(
+  priceUsd,
+  { streamerSplit = 0, prizePoolSplit = 0, platformSplit = 0 } = {}
+) {
+  const grossCents = Math.max(0, Math.round(Number(priceUsd || 0) * 100));
+  const rawStreamer = Math.max(0, Math.round(grossCents * Number(streamerSplit || 0)));
+  const streamerCents = Math.min(grossCents, rawStreamer);
+  const rawPrizePool = Math.max(0, Math.round(grossCents * Number(prizePoolSplit || 0)));
+  const prizePoolCents = Math.min(grossCents - streamerCents, rawPrizePool);
+  const platformCents = grossCents - streamerCents - prizePoolCents;
+  void platformSplit;
+  return { grossCents, streamerCents, prizePoolCents, platformCents };
+}
 
 export function getItemById(id) {
   return ITEMS.find((item) => item.id === id) || null;

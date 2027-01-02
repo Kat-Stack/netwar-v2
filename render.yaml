@@ -31,3 +31,9 @@ services:
         sync: false
       - key: ADMIN_KICK_IDS
         sync: false
+      - key: PUBLIC_URL
+        sync: false
+      - key: STRIPE_SECRET_KEY
+        sync: false
+      - key: STRIPE_WEBHOOK_SECRET
+        sync: false

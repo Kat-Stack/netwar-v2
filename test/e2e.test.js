@@ -381,6 +381,35 @@ test('End-to-End live server: HTTP routes, crash guards, fog-of-war, sleepers, s
     const tickAfterBuster = await spectator.waitFor('tick');
     assert.equal(tickAfterBuster.jammers.length, 0, 'Bunker Buster must destroy nearby enemy Signal Jammer');
 
+    // 7b. Season 1 Economy: Swarm Pass referral earnings, Hit Contract Bounty, Checkout 503 in beta, Admin Payouts CSV
+    const passBuyer = await connectClient();
+    await passBuyer.waitFor('init', null, 4000, true);
+    const passRes = await passBuyer.emitWithAck('viewerPurchase', {
+      itemId: 'swarm_pass',
+      buyerName: 'PassFan',
+      refHandle: 'Alice',
+    });
+    assert.equal(passRes.ok, true, `Swarm Pass purchase must succeed (got: ${passRes.reason})`);
+
+    const bountyRes = await passBuyer.emitWithAck('postBounty', {
+      targetHandle: 'Bob',
+      amount: 50,
+      posterName: 'HitmanFan',
+    });
+    assert.equal(bountyRes.ok, true, `Posting $50 bounty on Bob must succeed (got: ${bountyRes.reason})`);
+
+    const checkoutRes = await fetch(`${baseUrl}/api/checkout/create`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ kind: 'swarm_pass' }),
+    });
+    assert.equal(checkoutRes.status, 503, 'Checkout route returns 503 when Stripe keys are unset');
+
+    const csvRes = await fetch(`${baseUrl}/api/admin/payouts.csv`);
+    assert.equal(csvRes.status, 200, 'Admin payouts CSV must return 200');
+    const csvText = await csvRes.text();
+    assert.match(csvText, /Alice/, 'Payouts CSV must include Alice (earned Hazard Pay + Swarm Pass referral)');
+
     // 8. Streamer-only diplomacy + 24h Coalition Pact persistence across server restart
     const modDeniedP = modSock.waitFor('toast', (t) => /streamer/i.test(toastText(t)));
     modSock.emit('proposePact', { targetFactionId: 2 });

@@ -53,7 +53,7 @@ export class GameStore {
   constructor() {
     this.pool = null;
     this.usePostgres = Boolean(process.env.DATABASE_URL);
-    this.nextIds = { faction: 1, player: 1, structure: 1, event: 1, drop: 1 };
+    this.nextIds = { faction: 1, player: 1, structure: 1, event: 1, drop: 1, bounty: 1 };
     this.saveTimer = null;
     this.state = {
       campaign: createDefaultCampaign(),
@@ -62,6 +62,8 @@ export class GameStore {
       structures: [],
       genealogy: [],
       recentDrops: [],
+      ledger: [],
+      bounties: [],
       prizePool: 0
     };
   }
@@ -113,6 +115,13 @@ export class GameStore {
 
   async _migratePostgres() {
     await this.pool.query(`
+      CREATE TABLE IF NOT EXISTS user_sessions (
+        sid TEXT PRIMARY KEY,
+        sess JSONB NOT NULL,
+        expire TIMESTAMPTZ NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_user_sessions_expire ON user_sessions(expire);
+
       CREATE TABLE IF NOT EXISTS campaign_state (
         id INTEGER PRIMARY KEY DEFAULT 1,
         campaign_id TEXT NOT NULL,
@@ -141,6 +150,33 @@ export class GameStore {
         war_chest_cut DOUBLE PRECISION NOT NULL DEFAULT 0,
         prize_pool_cut DOUBLE PRECISION NOT NULL DEFAULT 0,
         created_at TIMESTAMPTZ DEFAULT NOW()
+      );
+      ALTER TABLE shop_ledger ADD COLUMN IF NOT EXISTS mode TEXT DEFAULT 'beta';
+      ALTER TABLE shop_ledger ADD COLUMN IF NOT EXISTS kind TEXT DEFAULT 'shop';
+      ALTER TABLE shop_ledger ADD COLUMN IF NOT EXISTS stripe_session_id TEXT UNIQUE;
+      ALTER TABLE shop_ledger ADD COLUMN IF NOT EXISTS ref_handle TEXT;
+      ALTER TABLE shop_ledger ADD COLUMN IF NOT EXISTS gross_cents INTEGER DEFAULT 0;
+      ALTER TABLE shop_ledger ADD COLUMN IF NOT EXISTS streamer_cut_cents INTEGER DEFAULT 0;
+      ALTER TABLE shop_ledger ADD COLUMN IF NOT EXISTS prize_pool_cut_cents INTEGER DEFAULT 0;
+      ALTER TABLE shop_ledger ADD COLUMN IF NOT EXISTS platform_cut_cents INTEGER DEFAULT 0;
+
+      CREATE TABLE IF NOT EXISTS bounties (
+        id SERIAL PRIMARY KEY,
+        target_player_id INTEGER NOT NULL,
+        target_handle TEXT NOT NULL,
+        target_faction_id INTEGER NOT NULL,
+        poster_name TEXT NOT NULL,
+        amount_cents INTEGER NOT NULL,
+        hunter_cut_cents INTEGER NOT NULL,
+        prize_pool_cut_cents INTEGER NOT NULL,
+        platform_cut_cents INTEGER NOT NULL,
+        status TEXT NOT NULL DEFAULT 'active',
+        claimed_by_player_id INTEGER,
+        claimed_by_handle TEXT,
+        mode TEXT NOT NULL DEFAULT 'beta',
+        stripe_session_id TEXT UNIQUE,
+        created_at TIMESTAMPTZ DEFAULT NOW(),
+        claimed_at TIMESTAMPTZ
       );
 
       CREATE TABLE IF NOT EXISTS factions (
@@ -192,6 +228,7 @@ export class GameStore {
       ALTER TABLE players ADD COLUMN IF NOT EXISTS goo_hijacked_by_player_id INTEGER;
       ALTER TABLE players ADD COLUMN IF NOT EXISTS goo_hijacked_by_handle TEXT;
       ALTER TABLE players ADD COLUMN IF NOT EXISTS goo_hijacked_until BIGINT DEFAULT 0;
+      ALTER TABLE players ADD COLUMN IF NOT EXISTS earnings_cents INTEGER DEFAULT 0;
 
       CREATE TABLE IF NOT EXISTS structures (
         id SERIAL PRIMARY KEY,
@@ -228,13 +265,14 @@ export class GameStore {
   }
 
   async _loadPostgres() {
-    const [campRes, facRes, plRes, stRes, genRes, dropRes] = await Promise.all([
+    const [campRes, facRes, plRes, stRes, genRes, dropRes, bountyRes] = await Promise.all([
       this.pool.query('SELECT * FROM campaign_state WHERE id = 1'),
       this.pool.query('SELECT * FROM factions ORDER BY id ASC'),
       this.pool.query('SELECT * FROM players ORDER BY id ASC'),
       this.pool.query('SELECT * FROM structures ORDER BY id ASC'),
       this.pool.query('SELECT * FROM genealogy_events ORDER BY id DESC LIMIT 40'),
-      this.pool.query('SELECT * FROM shop_ledger ORDER BY id DESC LIMIT 12')
+      this.pool.query('SELECT * FROM shop_ledger ORDER BY id DESC LIMIT 500'),
+      this.pool.query('SELECT * FROM bounties ORDER BY id DESC LIMIT 500')
     ]);
 
     if (campRes.rows[0]) {
@@ -292,14 +330,63 @@ export class GameStore {
       summary: g.summary,
       timestamp: g.created_at
     }));
-    this.state.recentDrops = dropRes.rows.map((d) => ({
+    this.state.ledger = dropRes.rows.map((d) => {
+      const priceNum = Number(d.price || 0);
+      const grossCents = Number(d.gross_cents || Math.round(priceNum * 100));
+      const prizePoolCutCents = Number(
+        d.prize_pool_cut_cents || Math.round(Number(d.prize_pool_cut || 0) * 100)
+      );
+      return {
+        id: d.id,
+        mode: d.mode || 'beta',
+        kind: d.kind || 'shop',
+        stripe_session_id: d.stripe_session_id || null,
+        buyer_name: d.buyer_name,
+        item_id: d.item_id,
+        item_name: d.item_name || d.item_id,
+        target_player_id: d.target_player_id != null ? Number(d.target_player_id) : null,
+        target_handle: d.target_handle || '',
+        faction_id: d.faction_id != null ? Number(d.faction_id) : null,
+        ref_handle: d.ref_handle || null,
+        price: priceNum,
+        gross_cents: grossCents,
+        war_chest_cut: Number(d.war_chest_cut || 0),
+        streamer_cut_cents: Number(d.streamer_cut_cents || 0),
+        prize_pool_cut_cents: prizePoolCutCents,
+        platform_cut_cents: Number(d.platform_cut_cents || 0),
+        created_at: new Date(d.created_at).getTime()
+      };
+    });
+    this.state.recentDrops = this.state.ledger.slice(0, 12).map((d) => ({
       id: d.id,
+      mode: d.mode,
+      kind: d.kind,
       buyerName: d.buyer_name,
       itemId: d.item_id,
-      itemName: d.item_name || d.item_id,
-      targetHandle: d.target_handle || '',
-      price: Number(d.price || 0),
-      createdAt: new Date(d.created_at).getTime()
+      itemName: d.item_name,
+      targetHandle: d.target_handle,
+      price: d.price,
+      streamerCutCents: d.streamer_cut_cents,
+      prizePoolCutCents: d.prize_pool_cut_cents,
+      createdAt: d.created_at
+    }));
+    this.state.bounties = bountyRes.rows.map((b) => ({
+      id: b.id,
+      target_player_id: Number(b.target_player_id),
+      target_handle: b.target_handle,
+      target_faction_id: Number(b.target_faction_id),
+      poster_name: b.poster_name,
+      amount_cents: Number(b.amount_cents || 0),
+      hunter_cut_cents: Number(b.hunter_cut_cents || 0),
+      prize_pool_cut_cents: Number(b.prize_pool_cut_cents || 0),
+      platform_cut_cents: Number(b.platform_cut_cents || 0),
+      status: b.status || 'active',
+      claimed_by_player_id: b.claimed_by_player_id != null ? Number(b.claimed_by_player_id) : null,
+      claimed_by_handle: b.claimed_by_handle || null,
+      mode: b.mode || 'beta',
+      stripe_session_id: b.stripe_session_id || null,
+      created_at: b.created_at ? new Date(b.created_at).getTime() : Date.now(),
+      claimed_at: b.claimed_at ? new Date(b.claimed_at).getTime() : null
     }));
   }
 
@@ -337,13 +424,20 @@ export class GameStore {
       });
       this.state.genealogy = raw.genealogy || [];
       this.state.recentDrops = raw.recentDrops || [];
+      this.state.ledger = Array.isArray(raw.ledger) ? raw.ledger : [];
+      this.state.bounties = Array.isArray(raw.bounties) ? raw.bounties : [];
 
       const maxId = (arr) => arr.reduce((m, item) => Math.max(m, Number(item?.id) || 0), 0);
       this.nextIds.faction = Math.max(this.nextIds.faction || 1, maxId(Object.values(this.state.factions)) + 1);
       this.nextIds.player = Math.max(this.nextIds.player || 1, maxId(this.state.players) + 1);
       this.nextIds.structure = Math.max(this.nextIds.structure || 1, maxId(this.state.structures) + 1);
       this.nextIds.event = Math.max(this.nextIds.event || 1, maxId(this.state.genealogy) + 1);
-      this.nextIds.drop = Math.max(this.nextIds.drop || 1, maxId(this.state.recentDrops) + 1);
+      this.nextIds.drop = Math.max(
+        this.nextIds.drop || 1,
+        maxId(this.state.recentDrops) + 1,
+        maxId(this.state.ledger) + 1
+      );
+      this.nextIds.bounty = Math.max(this.nextIds.bounty || 1, maxId(this.state.bounties) + 1);
     } catch (err) {
       console.warn('Could not read local state.json, starting fresh:', err.message);
     }
@@ -375,7 +469,8 @@ export class GameStore {
         goo_hijacked_by_faction_id: p.gooHijackedByFactionId ?? null,
         goo_hijacked_by_player_id: p.gooHijackedByPlayerId ?? null,
         goo_hijacked_by_handle: p.gooHijackedByHandle || null,
-        goo_hijacked_until: p.gooHijackedUntil || 0
+        goo_hijacked_until: p.gooHijackedUntil || 0,
+        earnings_cents: Number(p.earnings_cents || 0)
       }));
       this.state.campaign.prizePool = this.state.prizePool;
       const payload = {
@@ -386,6 +481,8 @@ export class GameStore {
         structures: this.state.structures,
         genealogy: this.state.genealogy,
         recentDrops: this.state.recentDrops.slice(0, 12),
+        ledger: this.state.ledger.slice(0, 500),
+        bounties: this.state.bounties.slice(0, 500),
         prizePool: this.state.prizePool
       };
       atomicWriteJson(JSON_FILE, payload);
@@ -586,6 +683,7 @@ export class GameStore {
       chat_platform: p.chat_platform || null,
       chat_channel: p.chat_channel || null,
       irl_token: p.irl_token || crypto.randomBytes(8).toString('hex'),
+      earnings_cents: Number(p.earnings_cents || 0),
       joinedAt: Number.isFinite(joinedMs) ? joinedMs : now,
 
       // Presence & Late-Joiner Rebel state
@@ -708,6 +806,151 @@ export class GameStore {
     }
   }
 
+  async hasProcessedStripeSession(stripeSessionId) {
+    if (!stripeSessionId) return false;
+    const sid = String(stripeSessionId);
+    if (this.usePostgres) {
+      const [lRes, bRes] = await Promise.all([
+        this.pool.query('SELECT 1 FROM shop_ledger WHERE stripe_session_id = $1 LIMIT 1', [sid]),
+        this.pool.query('SELECT 1 FROM bounties WHERE stripe_session_id = $1 LIMIT 1', [sid])
+      ]);
+      return lRes.rowCount > 0 || bRes.rowCount > 0;
+    }
+    return (
+      this.state.ledger.some((r) => r.stripe_session_id === sid) ||
+      this.state.bounties.some((b) => b.stripe_session_id === sid)
+    );
+  }
+
+  async recordLedgerTx({
+    mode = 'beta',
+    kind = 'shop',
+    stripeSessionId = null,
+    buyerName,
+    itemId,
+    itemName,
+    targetPlayerId = null,
+    targetHandle = '',
+    factionId = null,
+    refHandle = null,
+    grossCents = 0,
+    warChestCut = 0,
+    streamerCutCents = 0,
+    prizePoolCutCents = 0,
+    platformCutCents = 0,
+    creditPlayerId = null
+  }) {
+    const gross = Math.max(0, Math.round(Number(grossCents) || 0));
+    const streamerCut = Math.max(0, Math.round(Number(streamerCutCents) || 0));
+    const poolCut = Math.max(0, Math.round(Number(prizePoolCutCents) || 0));
+    const platformCut = Math.max(0, Math.round(Number(platformCutCents) || 0));
+    const priceUsd = Number((gross / 100).toFixed(2));
+    const prizePoolUsd = Number((poolCut / 100).toFixed(2));
+
+    this.state.prizePool = Number(((this.state.prizePool || 0) + prizePoolUsd).toFixed(2));
+    this.state.campaign.prizePool = this.state.prizePool;
+
+    let creditedPlayer = null;
+    if (creditPlayerId != null && streamerCut > 0) {
+      creditedPlayer = this.state.players.find((pl) => pl.id === Number(creditPlayerId)) || null;
+      if (creditedPlayer) {
+        creditedPlayer.earnings_cents = Number(creditedPlayer.earnings_cents || 0) + streamerCut;
+      }
+    }
+
+    let id = this.nextIds.drop++;
+    let createdAt = Date.now();
+
+    if (this.usePostgres) {
+      const res = await this.pool.query(
+        `INSERT INTO shop_ledger (
+           mode, kind, stripe_session_id, buyer_name, item_id, item_name,
+           target_player_id, target_handle, faction_id, ref_handle,
+           price, war_chest_cut, prize_pool_cut,
+           gross_cents, streamer_cut_cents, prize_pool_cut_cents, platform_cut_cents
+         ) VALUES (
+           $1, $2, $3, $4, $5, $6,
+           $7, $8, $9, $10,
+           $11, $12, $13,
+           $14, $15, $16, $17
+         ) RETURNING id, created_at`,
+        [
+          mode,
+          kind,
+          stripeSessionId || null,
+          buyerName,
+          itemId,
+          itemName,
+          targetPlayerId,
+          targetHandle || null,
+          factionId,
+          refHandle || null,
+          priceUsd,
+          warChestCut,
+          prizePoolUsd,
+          gross,
+          streamerCut,
+          poolCut,
+          platformCut
+        ]
+      );
+      if (res.rows[0]) {
+        id = res.rows[0].id;
+        createdAt = new Date(res.rows[0].created_at).getTime();
+      }
+      if (creditedPlayer) {
+        await this.pool.query('UPDATE players SET earnings_cents = $1 WHERE id = $2', [
+          creditedPlayer.earnings_cents,
+          creditedPlayer.id
+        ]);
+      }
+      await this.saveCampaignState();
+    } else {
+      this._scheduleJsonSave();
+    }
+
+    const ledgerRow = {
+      id,
+      mode,
+      kind,
+      stripe_session_id: stripeSessionId || null,
+      buyer_name: buyerName,
+      item_id: itemId,
+      item_name: itemName,
+      target_player_id: targetPlayerId != null ? Number(targetPlayerId) : null,
+      target_handle: targetHandle || '',
+      faction_id: factionId != null ? Number(factionId) : null,
+      ref_handle: refHandle || null,
+      price: priceUsd,
+      gross_cents: gross,
+      war_chest_cut: Number(warChestCut || 0),
+      streamer_cut_cents: streamerCut,
+      prize_pool_cut_cents: poolCut,
+      platform_cut_cents: platformCut,
+      created_at: createdAt
+    };
+    this.state.ledger.unshift(ledgerRow);
+    if (this.state.ledger.length > 500) this.state.ledger = this.state.ledger.slice(0, 500);
+
+    const dropEntry = {
+      id,
+      mode,
+      kind,
+      buyerName,
+      itemId,
+      itemName,
+      targetHandle: targetHandle || '',
+      price: priceUsd,
+      streamerCutCents: streamerCut,
+      prizePoolCutCents: poolCut,
+      createdAt
+    };
+    this.state.recentDrops.unshift(dropEntry);
+    this.state.recentDrops = this.state.recentDrops.slice(0, 12);
+
+    return dropEntry;
+  }
+
   async recordShopPurchase({
     buyerName,
     itemId,
@@ -719,33 +962,301 @@ export class GameStore {
     warChestCut,
     prizePoolCut
   }) {
-    this.state.prizePool = Number(((this.state.prizePool || 0) + prizePoolCut).toFixed(2));
-    this.state.campaign.prizePool = this.state.prizePool;
-
-    const entry = {
-      id: this.nextIds.drop++,
+    const grossCents = Math.round(Number(price || 0) * 100);
+    const prizePoolCutCents = Math.round(Number(prizePoolCut || 0) * 100);
+    return this.recordLedgerTx({
+      mode: 'beta',
+      kind: 'shop',
       buyerName,
       itemId,
       itemName,
+      targetPlayerId,
       targetHandle,
-      price,
-      createdAt: Date.now()
-    };
-    this.state.recentDrops.unshift(entry);
-    this.state.recentDrops = this.state.recentDrops.slice(0, 12);
+      factionId,
+      grossCents,
+      warChestCut,
+      streamerCutCents: 0,
+      prizePoolCutCents,
+      platformCutCents: Math.max(0, grossCents - prizePoolCutCents),
+      creditPlayerId: null
+    });
+  }
+
+  async createBounty({
+    targetPlayerId,
+    targetHandle,
+    targetFactionId,
+    posterName,
+    amountCents,
+    hunterCutCents,
+    prizePoolCutCents,
+    platformCutCents,
+    mode = 'beta',
+    stripeSessionId = null
+  }) {
+    const amt = Math.max(0, Math.round(Number(amountCents) || 0));
+    const hunterCut = Math.max(0, Math.round(Number(hunterCutCents) || 0));
+    const poolCut = Math.max(0, Math.round(Number(prizePoolCutCents) || 0));
+    const platformCut = Math.max(0, Math.round(Number(platformCutCents) || 0));
+
+    this.state.prizePool = Number(((this.state.prizePool || 0) + poolCut / 100).toFixed(2));
+    this.state.campaign.prizePool = this.state.prizePool;
+
+    let bounty;
+    if (this.usePostgres) {
+      const res = await this.pool.query(
+        `INSERT INTO bounties (
+           target_player_id, target_handle, target_faction_id, poster_name,
+           amount_cents, hunter_cut_cents, prize_pool_cut_cents, platform_cut_cents,
+           status, mode, stripe_session_id
+         ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'active', $9, $10) RETURNING *`,
+        [
+          Number(targetPlayerId),
+          targetHandle,
+          Number(targetFactionId),
+          posterName,
+          amt,
+          hunterCut,
+          poolCut,
+          platformCut,
+          mode,
+          stripeSessionId || null
+        ]
+      );
+      const b = res.rows[0];
+      bounty = {
+        id: b.id,
+        target_player_id: Number(b.target_player_id),
+        target_handle: b.target_handle,
+        target_faction_id: Number(b.target_faction_id),
+        poster_name: b.poster_name,
+        amount_cents: Number(b.amount_cents),
+        hunter_cut_cents: Number(b.hunter_cut_cents),
+        prize_pool_cut_cents: Number(b.prize_pool_cut_cents),
+        platform_cut_cents: Number(b.platform_cut_cents),
+        status: b.status,
+        claimed_by_player_id: null,
+        claimed_by_handle: null,
+        mode: b.mode,
+        stripe_session_id: b.stripe_session_id || null,
+        created_at: new Date(b.created_at).getTime(),
+        claimed_at: null
+      };
+      await this.saveCampaignState();
+    } else {
+      bounty = {
+        id: this.nextIds.bounty++,
+        target_player_id: Number(targetPlayerId),
+        target_handle: targetHandle,
+        target_faction_id: Number(targetFactionId),
+        poster_name: posterName,
+        amount_cents: amt,
+        hunter_cut_cents: hunterCut,
+        prize_pool_cut_cents: poolCut,
+        platform_cut_cents: platformCut,
+        status: 'active',
+        claimed_by_player_id: null,
+        claimed_by_handle: null,
+        mode,
+        stripe_session_id: stripeSessionId || null,
+        created_at: Date.now(),
+        claimed_at: null
+      };
+      this._scheduleJsonSave();
+    }
+
+    this.state.bounties.unshift(bounty);
+    if (this.state.bounties.length > 500) {
+      const actives = this.state.bounties.filter((x) => x.status === 'active');
+      const rest = this.state.bounties.filter((x) => x.status !== 'active').slice(0, Math.max(0, 500 - actives.length));
+      this.state.bounties = [...actives, ...rest];
+    }
+    return bounty;
+  }
+
+  async claimBountiesForTarget(targetPlayerId, hunterPlayer) {
+    if (targetPlayerId == null || !hunterPlayer) {
+      return { claimedCount: 0, totalHunterCents: 0, bounties: [] };
+    }
+    const targetIdNum = Number(targetPlayerId);
+    const matching = this.state.bounties.filter(
+      (b) =>
+        b.status === 'active' &&
+        Number(b.target_player_id) === targetIdNum &&
+        Number(hunterPlayer.id) !== Number(b.target_player_id) &&
+        Number(hunterPlayer.faction_id) !== Number(b.target_faction_id)
+    );
+    if (!matching.length) {
+      return { claimedCount: 0, totalHunterCents: 0, bounties: [] };
+    }
+
+    const now = Date.now();
+    let totalHunterCents = 0;
+    const ids = [];
+    for (const b of matching) {
+      b.status = 'claimed';
+      b.claimed_by_player_id = hunterPlayer.id;
+      b.claimed_by_handle = hunterPlayer.handle;
+      b.claimed_at = now;
+      totalHunterCents += Number(b.hunter_cut_cents || 0);
+      ids.push(b.id);
+    }
+
+    hunterPlayer.earnings_cents = Number(hunterPlayer.earnings_cents || 0) + totalHunterCents;
 
     if (this.usePostgres) {
       await this.pool.query(
-        `INSERT INTO shop_ledger
-           (buyer_name, item_id, item_name, target_player_id, target_handle, faction_id, price, war_chest_cut, prize_pool_cut)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
-        [buyerName, itemId, itemName, targetPlayerId, targetHandle, factionId, price, warChestCut, prizePoolCut]
+        `UPDATE bounties
+         SET status = 'claimed', claimed_by_player_id = $1, claimed_by_handle = $2, claimed_at = NOW()
+         WHERE id = ANY($3::int[])`,
+        [hunterPlayer.id, hunterPlayer.handle, ids]
       );
-      await this.saveCampaignState();
+      await this.pool.query('UPDATE players SET earnings_cents = $1 WHERE id = $2', [
+        hunterPlayer.earnings_cents,
+        hunterPlayer.id
+      ]);
     } else {
       this._scheduleJsonSave();
     }
-    return entry;
+
+    return { claimedCount: matching.length, totalHunterCents, bounties: matching };
+  }
+
+  getActiveBounties() {
+    return this.state.bounties
+      .filter((b) => b.status === 'active')
+      .map((b) => ({
+        id: b.id,
+        targetPlayerId: b.target_player_id,
+        targetHandle: b.target_handle,
+        targetFactionId: b.target_faction_id,
+        amount: Math.round(Number(b.amount_cents || 0) / 100),
+        hunterCut: Number((Number(b.hunter_cut_cents || 0) / 100).toFixed(2)),
+        posterName: b.poster_name,
+        mode: b.mode || 'beta',
+        createdAt: b.created_at
+      }));
+  }
+
+  getRevenueSummary() {
+    let grossCents = 0;
+    let streamerPayoutsCents = 0;
+    let prizePoolCents = 0;
+    let platformCents = 0;
+    let txCount = 0;
+    let liveStripeCents = 0;
+    let betaCents = 0;
+    let liveStripeTxCount = 0;
+    let betaTxCount = 0;
+    let activeBountiesCount = 0;
+    let activeBountiesCents = 0;
+
+    for (const r of this.state.ledger) {
+      const g = Number(r.gross_cents || 0);
+      grossCents += g;
+      streamerPayoutsCents += Number(r.streamer_cut_cents || 0);
+      prizePoolCents += Number(r.prize_pool_cut_cents || 0);
+      platformCents += Number(r.platform_cut_cents || 0);
+      txCount++;
+      if (r.mode === 'stripe') {
+        liveStripeCents += g;
+        liveStripeTxCount++;
+      } else {
+        betaCents += g;
+        betaTxCount++;
+      }
+    }
+
+    for (const b of this.state.bounties) {
+      const g = Number(b.amount_cents || 0);
+      grossCents += g;
+      streamerPayoutsCents += Number(b.hunter_cut_cents || 0);
+      prizePoolCents += Number(b.prize_pool_cut_cents || 0);
+      platformCents += Number(b.platform_cut_cents || 0);
+      txCount++;
+      if (b.mode === 'stripe') {
+        liveStripeCents += g;
+        liveStripeTxCount++;
+      } else {
+        betaCents += g;
+        betaTxCount++;
+      }
+      if (b.status === 'active') {
+        activeBountiesCount++;
+        activeBountiesCents += g;
+      }
+    }
+
+    const byStreamer = this.state.players
+      .filter((p) => !p.is_bot && (Number(p.earnings_cents || 0) > 0 || p.role === 'streamer'))
+      .map((p) => {
+        const dropsCount = this.state.ledger.filter(
+          (r) =>
+            Number(r.target_player_id) === Number(p.id) ||
+            (r.ref_handle && r.ref_handle.toLowerCase() === p.handle.toLowerCase() && r.kind === 'swarm_pass')
+        ).length;
+        const bountiesClaimed = this.state.bounties.filter(
+          (b) => b.status === 'claimed' && Number(b.claimed_by_player_id) === Number(p.id)
+        ).length;
+        return {
+          playerId: p.id,
+          handle: p.handle,
+          factionId: p.faction_id,
+          earningsCents: Number(p.earnings_cents || 0),
+          earningsUsd: Number((Number(p.earnings_cents || 0) / 100).toFixed(2)),
+          dropsCount,
+          bountiesClaimed
+        };
+      })
+      .sort((a, b) => b.earningsCents - a.earningsCents || a.handle.localeCompare(b.handle));
+
+    return {
+      grossCents,
+      streamerPayoutsCents,
+      prizePoolCents,
+      platformCents,
+      txCount,
+      liveStripeCents,
+      betaCents,
+      liveStripeTxCount,
+      betaTxCount,
+      activeBountiesCount,
+      activeBountiesCents,
+      byStreamer
+    };
+  }
+
+  buildPayoutsCsv() {
+    const csvCell = (val) => {
+      const str = String(val ?? '');
+      if (/[",\r\n]/.test(str)) {
+        return `"${str.replace(/"/g, '""')}"`;
+      }
+      return str;
+    };
+
+    const lines = ['handle,faction,role,earnings_usd,drops_count,bounties_claimed'];
+    const rows = this.state.players
+      .filter((p) => !p.is_bot || Number(p.earnings_cents || 0) > 0)
+      .sort((a, b) => Number(b.earnings_cents || 0) - Number(a.earnings_cents || 0) || a.handle.localeCompare(b.handle));
+
+    for (const p of rows) {
+      const facName = this.state.factions[p.faction_id]?.name || `Faction #${p.faction_id}`;
+      const earningsUsd = (Number(p.earnings_cents || 0) / 100).toFixed(2);
+      const dropsCount = this.state.ledger.filter(
+        (r) =>
+          Number(r.target_player_id) === Number(p.id) ||
+          (r.ref_handle && r.ref_handle.toLowerCase() === p.handle.toLowerCase() && r.kind === 'swarm_pass')
+      ).length;
+      const bountiesClaimed = this.state.bounties.filter(
+        (b) => b.status === 'claimed' && Number(b.claimed_by_player_id) === Number(p.id)
+      ).length;
+      lines.push(
+        [p.handle, facName, p.role, earningsUsd, dropsCount, bountiesClaimed].map(csvCell).join(',')
+      );
+    }
+
+    return `${lines.join('\r\n')}\r\n`;
   }
 
   async createPlayer({
@@ -1048,11 +1559,18 @@ export class GameStore {
       this.state.prizePool = 0;
       this.state.campaign.prizePool = 0;
       this.state.recentDrops = [];
+      // Preserve real Stripe payouts/bounties & shop_ledger; only prune active beta bounties on season reset!
+      this.state.bounties = this.state.bounties.filter(
+        (b) => !(b.status === 'active' && b.mode !== 'stripe')
+      );
     }
     await this.clearSimSnapshot();
     if (this.usePostgres) {
       await this.pool.query('DELETE FROM structures');
       await this.pool.query('UPDATE factions SET war_score = 0, domination_score = 0, flags_captured = 0');
+      if (resetCampaign) {
+        await this.pool.query("DELETE FROM bounties WHERE status = 'active' AND mode != 'stripe'");
+      }
       if (!keepPlayers) {
         await this.pool.query(
           `UPDATE players

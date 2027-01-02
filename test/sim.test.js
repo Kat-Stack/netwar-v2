@@ -13,7 +13,9 @@ import { updateIrlGps, disableIrlGps, getEffectiveSpeed, setWaypoint, stepMoveme
 import { ChatFuelManager } from '../src/chat/manager.js';
 import { DiplomacyController } from '../src/diplomacy.js';
 import { GameStore } from '../src/store.js';
-import { ITEMS, getItemById } from '../src/items.js';
+import crypto from 'node:crypto';
+import { ITEMS, BOUNTY_TIERS, BOUNTY_SPLITS, computeSplitCents, getItemById } from '../src/items.js';
+import { verifyStripeWebhookSignature } from '../src/payments.js';
 
 function makePlayer(overrides = {}) {
   return {
@@ -281,16 +283,72 @@ test('ChatFuelManager wakes Resting streamers, enforces cooldown, and dampens ze
   assert.ok(sim.getLocalOozeStrength(140, 70, 1, 3) > 0);
 });
 
-test('Balanced 8-item Shop removes $500 delete nukes and enforces escalating 30-day Acts', () => {
-  assert.equal(ITEMS.length, 8);
+test('Balanced Shop (8 tactical + 1 cosmetic Swarm Pass) removes $500 delete nukes and enforces 3-way splits', () => {
+  const tactical = ITEMS.filter((i) => i.side !== 'cosmetic');
+  assert.equal(tactical.length, 8);
+  assert.equal(ITEMS.length, 9);
+  assert.ok(getItemById('swarm_pass'), 'Zero-P2W Swarm Pass cosmetic must exist');
   assert.equal(getItemById('cybonk'), null, 'CYBONK map-deleter must be removed');
   assert.equal(getItemById('meteor'), null, 'Meteor map-deleter must be removed');
-  assert.ok(ITEMS.every((i) => i.price <= 40), 'All shop items should be <= $40 tactical drops');
+  assert.ok(ITEMS.every((i) => i.price <= 40), 'All shop items should be <= $40');
+  for (const item of ITEMS) {
+    const s = computeSplitCents(item.price, item);
+    assert.equal(s.streamerCents + s.prizePoolCents + s.platformCents, s.grossCents, `Exact cent conservation for ${item.id}`);
+  }
+  assert.deepEqual(BOUNTY_TIERS, [25, 50, 100]);
+  assert.equal(BOUNTY_SPLITS.hunter, 0.7);
   assert.equal(getCampaignAct(1).mult, 1.0);
   assert.equal(getCampaignAct(10).mult, 1.5);
   assert.equal(getCampaignAct(18).mult, 2.0);
   assert.equal(getCampaignAct(24).mult, 3.0);
   assert.equal(getCampaignAct(29).mult, 5.0);
+});
+
+test('Stripe webhook HMAC verification & Hit Contract bounty claim payouts', async () => {
+  const secret = 'whsec_test_secret_abc';
+  const payload = Buffer.from(JSON.stringify({ id: 'evt_1', type: 'checkout.session.completed' }));
+  const ts = Math.floor(Date.now() / 1000);
+  const sig = crypto.createHmac('sha256', secret).update(`${ts}.${payload.toString('utf8')}`).digest('hex');
+  assert.equal(verifyStripeWebhookSignature(payload, `t=${ts},v1=${sig}`, secret).ok, true);
+  assert.equal(verifyStripeWebhookSignature(Buffer.from('{"tampered":true}'), `t=${ts},v1=${sig}`, secret).ok, false);
+  assert.equal(verifyStripeWebhookSignature(payload, `t=${ts - 600},v1=${sig}`, secret).ok, false);
+
+  const store = new GameStore();
+  store._scheduleJsonSave = () => {};
+  store.state.factions = {
+    1: { id: 1, name: 'Red', color: '#f00', war_chest: 100 },
+    2: { id: 2, name: 'Blue', color: '#00f', war_chest: 100 }
+  };
+  const target = makePlayer({ id: 10, handle: 'TargetOne', faction_id: 1, earnings_cents: 0 });
+  const ally = makePlayer({ id: 11, handle: 'AllyOne', faction_id: 1, earnings_cents: 0 });
+  const hunter = makePlayer({ id: 12, handle: 'HunterTwo', faction_id: 2, earnings_cents: 0 });
+  store.state.players = [target, ally, hunter];
+
+  const bSplit = computeSplitCents(50, { streamerSplit: 0.7, prizePoolSplit: 0.15, platformSplit: 0.15 });
+  await store.createBounty({
+    targetPlayerId: target.id,
+    targetHandle: target.handle,
+    targetFactionId: target.faction_id,
+    posterName: 'DonorX',
+    amountCents: bSplit.grossCents,
+    hunterCutCents: bSplit.streamerCents,
+    prizePoolCutCents: bSplit.prizePoolCents,
+    platformCutCents: bSplit.platformCents,
+    mode: 'beta'
+  });
+  assert.equal(store.getActiveBounties().length, 1);
+
+  // Same-faction ally cannot farm their own teammate's bounty
+  const allyRes = await store.claimBountiesForTarget(target.id, ally);
+  assert.equal(allyRes.claimedCount, 0);
+  assert.equal(store.getActiveBounties().length, 1);
+
+  // Enemy hunter claims bounty and earns 70% ($35.00 = 3500 cents)
+  const hunterRes = await store.claimBountiesForTarget(target.id, hunter);
+  assert.equal(hunterRes.claimedCount, 1);
+  assert.equal(hunterRes.totalHunterCents, 3500);
+  assert.equal(hunter.earnings_cents, 3500);
+  assert.equal(store.getActiveBounties().length, 0);
 });
 
 test('On-Stream Betrayal ("Order 66") carves Voronoi territory and Anti-Troll Diplomacy enforces quorums', async () => {

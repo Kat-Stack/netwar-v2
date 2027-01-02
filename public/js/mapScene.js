@@ -1189,6 +1189,19 @@ export class NetwarMapScene {
       }
     });
     this.map.addLayer({
+      id: 'troopers-pass-ring',
+      type: 'circle',
+      source: 'troopers-src',
+      filter: ['==', ['get', 'hasSwarmPass'], true],
+      paint: {
+        'circle-radius': ['interpolate', ['linear'], ['zoom'], 2, 3.6, 6, 5.8, 10, 8.6],
+        'circle-color': 'transparent',
+        'circle-stroke-color': '#fbbf24',
+        'circle-stroke-width': ['interpolate', ['linear'], ['zoom'], 2, 1.4, 6, 2.0, 10, 2.6],
+        'circle-stroke-opacity': ['coalesce', ['get', 'opacity'], 1]
+      }
+    });
+    this.map.addLayer({
       id: 'troopers-dot',
       type: 'circle',
       source: 'troopers-src',
@@ -1197,8 +1210,28 @@ export class NetwarMapScene {
         'circle-color': ['get', 'color'],
         'circle-opacity': ['coalesce', ['get', 'opacity'], 1],
         'circle-stroke-color': ['get', 'strokeColor'],
-        'circle-stroke-width': 1.2,
+        'circle-stroke-width': ['coalesce', ['get', 'strokeWidth'], 1.2],
         'circle-stroke-opacity': ['coalesce', ['get', 'opacity'], 1]
+      }
+    });
+    this.map.addLayer({
+      id: 'troopers-label',
+      type: 'symbol',
+      source: 'troopers-src',
+      filter: ['==', ['get', 'hasSwarmPass'], true],
+      minzoom: 5.5,
+      layout: {
+        'text-field': ['get', 'label'],
+        'text-size': ['interpolate', ['linear'], ['zoom'], 5.5, 9.5, 10, 12],
+        'text-offset': [0, 1.3],
+        'text-anchor': 'top',
+        'text-optional': true
+      },
+      paint: {
+        'text-color': '#fde68a',
+        'text-halo-color': '#060a12',
+        'text-halo-width': 1.4,
+        'text-opacity': ['coalesce', ['get', 'opacity'], 1]
       }
     });
 
@@ -2163,14 +2196,20 @@ export class NetwarMapScene {
       const col = facMap[t.faction_id]?.color || '#38bdf8';
       const isSelf = this.cameraMode === 'ground' && String(t.id) === String(this.povTargetId);
       const isDark = Boolean(t.stealth);
+      const hasPass = Boolean(t.hasSwarmPass);
+      const rawHandle = String(t.handle || 'Trooper');
+      const label = hasPass ? (rawHandle.startsWith('⭐') ? rawHandle : `⭐ ${rawHandle}`) : rawHandle;
       features.push({
         type: 'Feature',
         geometry: { type: 'Point', coordinates: this.gridToLngLat(t.x, t.y) },
         properties: {
           id: t.id,
+          hasSwarmPass: hasPass,
+          label,
           color: isDark ? (t.detected ? '#f43f5e' : '#94a3b8') : col,
           opacity: isDark ? (t.detected ? 0.95 : 0.42) : 1.0,
-          strokeColor: t.detected ? '#fef08a' : isSelf ? '#ffffff' : isDark ? col : '#060a12'
+          strokeColor: t.detected ? '#fef08a' : hasPass ? '#fbbf24' : isSelf ? '#ffffff' : isDark ? col : '#060a12',
+          strokeWidth: hasPass ? 2.0 : 1.2
         }
       });
     }

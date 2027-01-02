@@ -10,7 +10,7 @@
       background: #060a12;
       color: #e2e8f0;
       padding: 18px 16px 48px;
-      max-width: 980px;
+      max-width: 1020px;
       margin: 0 auto;
     }
 
@@ -47,6 +47,18 @@
       font-weight: 800;
       letter-spacing: 0.04em;
     }
+    .ref-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      background: rgba(16, 185, 129, 0.14);
+      border: 1px solid rgba(52, 211, 153, 0.45);
+      color: #a7f3d0;
+      padding: 4px 10px;
+      border-radius: 999px;
+      font-size: 11.5px;
+      font-weight: 800;
+    }
     .header-right {
       display: flex;
       align-items: center;
@@ -60,8 +72,14 @@
       padding: 6px 12px;
       border-radius: 999px;
       font-weight: 800;
-      font-size: 13px;
+      font-size: 12.5px;
       font-variant-numeric: tabular-nums;
+      letter-spacing: 0.02em;
+    }
+    .credits-pill.stripe-live {
+      background: rgba(22, 163, 74, 0.2);
+      border-color: rgba(74, 222, 128, 0.65);
+      color: #86efac;
     }
     .credits-pill.admin {
       background: rgba(168, 85, 247, 0.18);
@@ -246,27 +264,28 @@
     }
     .cheer-label { position: relative; z-index: 1; }
 
-    /* 2 Clean Tabs */
+    /* 4 Clean Shop Tabs */
     .tabs {
       display: grid;
-      grid-template-columns: 1fr 1fr;
-      gap: 10px;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 9px;
       margin-bottom: 16px;
     }
     .tab-btn {
       display: flex;
       align-items: center;
       justify-content: center;
-      gap: 8px;
-      padding: 12px 14px;
+      gap: 7px;
+      padding: 11px 10px;
       border-radius: 10px;
       border: 1.5px solid #1e293b;
       background: #0c1322;
       color: #94a3b8;
-      font-size: 14px;
+      font-size: 13px;
       font-weight: 800;
       cursor: pointer;
       transition: all 0.15s;
+      white-space: nowrap;
     }
     .tab-btn:hover { color: #f8fafc; border-color: #334155; }
     .tab-btn.active-help {
@@ -280,6 +299,18 @@
       border-color: #f43f5e;
       color: #ffe4e6;
       box-shadow: 0 4px 18px rgba(244, 63, 94, 0.18);
+    }
+    .tab-btn.active-bounty {
+      background: rgba(234, 88, 12, 0.18);
+      border-color: #fb923c;
+      color: #ffedd5;
+      box-shadow: 0 4px 18px rgba(251, 146, 60, 0.2);
+    }
+    .tab-btn.active-cosmetic {
+      background: rgba(245, 158, 11, 0.18);
+      border-color: #fbbf24;
+      color: #fef3c7;
+      box-shadow: 0 4px 18px rgba(251, 191, 36, 0.2);
     }
     .tab-count {
       font-size: 11px;
@@ -309,6 +340,10 @@
     }
     .item-card.side-help { border-color: rgba(56, 189, 248, 0.28); }
     .item-card.side-sabotage { border-color: rgba(244, 63, 94, 0.42); }
+    .item-card.side-cosmetic {
+      border-color: rgba(251, 191, 36, 0.55);
+      background: linear-gradient(160deg, rgba(120, 53, 15, 0.22), #0f172a 55%);
+    }
     .item-card.is-disabled { opacity: 0.62; }
 
     .item-top {
@@ -353,6 +388,11 @@
       color: #fda4af;
       border-color: rgba(244, 63, 94, 0.3);
     }
+    .side-cosmetic .item-badge {
+      background: rgba(251, 191, 36, 0.16);
+      color: #fde68a;
+      border-color: rgba(251, 191, 36, 0.4);
+    }
     .item-desc {
       margin-top: 8px;
       font-size: 12.5px;
@@ -363,10 +403,11 @@
     .item-metrics {
       display: flex;
       flex-direction: column;
-      gap: 6px;
+      gap: 7px;
       padding-top: 8px;
       border-top: 1px solid #1e293b;
       font-size: 11.5px;
+      margin-bottom: 10px;
     }
     .swing-row {
       display: flex;
@@ -390,14 +431,55 @@
     .pip.on-help { background: #38bdf8; box-shadow: 0 0 6px rgba(56, 189, 248, 0.65); }
     .pip.on-sabotage { background: #f43f5e; box-shadow: 0 0 6px rgba(244, 63, 94, 0.65); }
 
-    .pool-row {
+    /* Transparent 3-Way Split Pill Bar */
+    .split-pill-bar {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      flex-wrap: wrap;
+      gap: 4px;
+      padding: 5px 8px;
+      border-radius: 7px;
+      font-size: 10.5px;
+      font-weight: 800;
+      letter-spacing: 0.01em;
+      background: rgba(15, 23, 42, 0.85);
+      border: 1px solid rgba(148, 163, 184, 0.22);
+      color: #cbd5e1;
+      text-align: center;
+    }
+    .side-help .split-pill-bar {
+      background: rgba(12, 74, 110, 0.25);
+      border-color: rgba(56, 189, 248, 0.28);
+      color: #e0f2fe;
+    }
+    .side-sabotage .split-pill-bar {
+      background: rgba(136, 19, 55, 0.24);
+      border-color: rgba(251, 113, 133, 0.3);
+      color: #ffe4e6;
+    }
+    .side-cosmetic .split-pill-bar {
+      background: rgba(120, 53, 15, 0.28);
+      border-color: rgba(251, 191, 36, 0.38);
+      color: #fef3c7;
+    }
+
+    .chest-bonus-row {
       display: flex;
       justify-content: space-between;
       align-items: center;
       color: #fde68a;
       font-weight: 700;
+      font-size: 11px;
     }
-    .chest-note { color: #94a3b8; font-weight: 600; }
+    .cosmetic-note-row {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      color: #fde68a;
+      font-weight: 700;
+      font-size: 11px;
+    }
 
     .buy-btn {
       position: relative;
@@ -416,6 +498,8 @@
     .buy-btn:hover:not(:disabled) { background: #0369a1; }
     .side-sabotage .buy-btn { background: #be123c; }
     .side-sabotage .buy-btn:hover:not(:disabled) { background: #9f1239; }
+    .side-cosmetic .buy-btn { background: #d97706; color: #fffbeb; }
+    .side-cosmetic .buy-btn:hover:not(:disabled) { background: #b45309; }
     .buy-btn:disabled {
       background: #1e293b;
       color: #94a3b8;
@@ -427,6 +511,192 @@
       color: #fbbf24;
       text-align: center;
       margin-top: 5px;
+    }
+
+    /* Bounty Board Panel */
+    .bounty-panel {
+      display: none;
+      flex-direction: column;
+      gap: 14px;
+      margin-bottom: 22px;
+    }
+    .bounty-panel.active { display: flex; }
+
+    .bounty-form-card {
+      background: linear-gradient(145deg, rgba(136, 19, 55, 0.25), #0f172a 60%);
+      border: 1.5px solid rgba(251, 146, 60, 0.48);
+      border-radius: 12px;
+      padding: 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+    .bounty-form-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+    .bounty-form-head h2 {
+      font-size: 15px;
+      font-weight: 900;
+      color: #ffedd5;
+    }
+    .bounty-target-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      padding: 5px 11px;
+      border-radius: 999px;
+      background: rgba(15, 23, 42, 0.85);
+      border: 1px solid rgba(251, 146, 60, 0.45);
+      font-size: 12.5px;
+      font-weight: 800;
+      color: #f8fafc;
+    }
+    .bounty-tiers {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 10px;
+    }
+    .tier-btn {
+      background: #111b2e;
+      border: 1.5px solid #293852;
+      border-radius: 10px;
+      padding: 12px 10px;
+      color: #e2e8f0;
+      cursor: pointer;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 3px;
+      transition: all 0.15s;
+    }
+    .tier-btn:hover { border-color: #fb923c; }
+    .tier-btn.selected {
+      background: rgba(234, 88, 12, 0.22);
+      border-color: #fb923c;
+      box-shadow: 0 0 0 2px rgba(251, 146, 60, 0.25);
+    }
+    .tier-price {
+      font-size: 18px;
+      font-weight: 900;
+      color: #fff;
+      font-variant-numeric: tabular-nums;
+    }
+    .tier-payout {
+      font-size: 11px;
+      font-weight: 700;
+      color: #4ade80;
+    }
+    .bounty-split-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 8px;
+      padding: 8px 12px;
+      border-radius: 8px;
+      background: rgba(15, 23, 42, 0.78);
+      border: 1px solid rgba(251, 146, 60, 0.3);
+      font-size: 11.5px;
+      font-weight: 800;
+      color: #fed7aa;
+    }
+    .bounty-submit-btn {
+      width: 100%;
+      padding: 12px 16px;
+      border: none;
+      border-radius: 9px;
+      background: linear-gradient(135deg, #ea580c, #be123c);
+      color: #fff;
+      font-size: 14px;
+      font-weight: 900;
+      letter-spacing: 0.03em;
+      cursor: pointer;
+      transition: filter 0.15s;
+    }
+    .bounty-submit-btn:hover:not(:disabled) { filter: brightness(1.1); }
+    .bounty-submit-btn:disabled {
+      background: #1e293b;
+      color: #94a3b8;
+      cursor: not-allowed;
+    }
+
+    .contracts-card {
+      background: #0c1322;
+      border: 1px solid #1e293b;
+      border-radius: 12px;
+      padding: 14px;
+    }
+    .contracts-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 10px;
+      font-size: 11.5px;
+      font-weight: 800;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      color: #fdba74;
+    }
+    .contracts-list {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .contract-row {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 10px;
+      padding: 10px 12px;
+      border-radius: 9px;
+      background: #111b2e;
+      border: 1px solid rgba(251, 146, 60, 0.28);
+    }
+    .contract-left {
+      display: flex;
+      align-items: center;
+      gap: 9px;
+      flex-wrap: wrap;
+    }
+    .contract-target {
+      font-size: 14px;
+      font-weight: 900;
+      color: #f8fafc;
+    }
+    .contract-poster {
+      font-size: 11.5px;
+      color: #94a3b8;
+    }
+    .contract-right {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    .contract-bounty-badge {
+      background: rgba(244, 63, 94, 0.2);
+      border: 1px solid rgba(251, 113, 133, 0.5);
+      color: #ffe4e6;
+      padding: 4px 9px;
+      border-radius: 999px;
+      font-size: 12px;
+      font-weight: 900;
+      font-variant-numeric: tabular-nums;
+    }
+    .contract-hunter-badge {
+      background: rgba(22, 163, 74, 0.18);
+      border: 1px solid rgba(74, 222, 128, 0.45);
+      color: #86efac;
+      padding: 4px 9px;
+      border-radius: 999px;
+      font-size: 12px;
+      font-weight: 800;
+      font-variant-numeric: tabular-nums;
     }
 
     /* Recent Drops Ticker */
@@ -488,10 +758,18 @@
       box-shadow: 0 10px 28px rgba(0, 0, 0, 0.65);
     }
     #toast.show { opacity: 1; }
+    #toast.toast-success {
+      background: rgba(6, 78, 59, 0.96);
+      border-color: #4ade80;
+      color: #ecfdf5;
+    }
 
+    @media (max-width: 780px) {
+      .tabs { grid-template-columns: 1fr 1fr; }
+    }
     @media (max-width: 640px) {
       .picker-top { grid-template-columns: 1fr; }
-      .tabs { grid-template-columns: 1fr; }
+      .bounty-tiers { grid-template-columns: 1fr; }
       #free-cheer-btn { width: 100%; }
     }
   </style>
@@ -501,6 +779,7 @@
     <div class="brand">
       <h1>Netwar // Viewer Shop</h1>
       <span class="day-pill" id="day-pill">Day 1 / 30</span>
+      <span class="ref-pill" id="ref-pill" style="display:none;"></span>
     </div>
     <div class="header-right">
       <div class="credits-pill" id="credits-pill" style="display:none;"></div>
@@ -536,14 +815,45 @@
 
   <div class="tabs">
     <button class="tab-btn active-help" id="tab-help" data-tab="help">
-      &#x1F6E1;&#xFE0F; Help Your Streamer <span class="tab-count" id="count-help">0</span>
+      &#x1F6E1;&#xFE0F; Help Streamer <span class="tab-count" id="count-help">0</span>
     </button>
     <button class="tab-btn" id="tab-sabotage" data-tab="sabotage">
-      &#x1F4A3; Sabotage a Rival <span class="tab-count" id="count-sabotage">0</span>
+      &#x1F4A3; Sabotage Rival <span class="tab-count" id="count-sabotage">0</span>
+    </button>
+    <button class="tab-btn" id="tab-bounty" data-tab="bounty">
+      &#x1F480; Bounty Board <span class="tab-count" id="count-bounty">0</span>
+    </button>
+    <button class="tab-btn" id="tab-cosmetic" data-tab="cosmetic">
+      &#x2B50; Swarm Pass <span class="tab-count" id="count-cosmetic">0</span>
     </button>
   </div>
 
   <div class="grid" id="shop-grid"></div>
+
+  <section class="bounty-panel" id="bounty-panel">
+    <div class="bounty-form-card">
+      <div class="bounty-form-head">
+        <h2>&#x1F480; Post a Hit Contract</h2>
+        <div class="bounty-target-pill" id="bounty-target-pill">Select a rival streamer above</div>
+      </div>
+      <div class="bounty-tiers" id="bounty-tiers"></div>
+      <div class="bounty-split-bar">
+        <span>&#x1F480; 70% Hunter Streamer &middot; &#x1F3C6; 15% Prize Pool &middot; &#x2699;&#xFE0F; 15% Host</span>
+        <span id="bounty-payout-preview" style="color:#86efac;">Hunter Wins $17.50</span>
+      </div>
+      <button type="button" class="bounty-submit-btn" id="bounty-submit-btn">&#x1F480; Post Hit Contract</button>
+    </div>
+
+    <div class="contracts-card">
+      <div class="contracts-head">
+        <span>&#x1F3AF; Active Hit Contracts</span>
+        <span id="contracts-count-label" style="color:#94a3b8;">0 Open</span>
+      </div>
+      <div class="contracts-list" id="active-bounties-list">
+        <div class="empty-targets">No active hit contracts yet &mdash; post the first bounty on a rival streamer!</div>
+      </div>
+    </div>
+  </section>
 
   <section class="ticker-card">
     <div class="ticker-head">
@@ -562,16 +872,37 @@
     import { escapeHtml, safeColor } from '/js/escape.js';
 
     const socket = io();
-    const urlTarget = new URLSearchParams(window.location.search).get('target') || '';
+    const urlParams = new URLSearchParams(window.location.search);
+    const urlTarget = urlParams.get('target') || '';
+    const urlTab = urlParams.get('tab') || '';
+
+    // Referral tracking (?ref= -> localStorage netwar_ref)
+    const REF_STORAGE_KEY = 'netwar_ref';
+    const rawUrlRef = (urlParams.get('ref') || '').replace(/^@/, '').trim().slice(0, 24);
+    if (rawUrlRef) {
+      try { localStorage.setItem(REF_STORAGE_KEY, rawUrlRef); } catch {}
+    }
+    let refHandle = '';
+    try {
+      refHandle = (localStorage.getItem(REF_STORAGE_KEY) || '').replace(/^@/, '').trim().slice(0, 24);
+    } catch {
+      refHandle = rawUrlRef;
+    }
 
     let items = [];
     let players = [];
     let factions = {};
     let clashes = [];
     let recentDrops = [];
+    let bounties = [];
+    let bountyTiers = [25, 50, 100];
+    let selectedBountyTier = 25;
+    let bountyPending = false;
     let campaign = null;
+    let stripeEnabled = false;
 
-    let activeTab = 'help';
+    const VALID_TABS = new Set(['help', 'sabotage', 'bounty', 'cosmetic']);
+    let activeTab = VALID_TABS.has(urlTab) ? urlTab : 'help';
     let selectedHandle = '';
     let searchQuery = '';
     let betaCredits = undefined;
@@ -590,6 +921,8 @@
     const cheerFill = document.getElementById('cheer-fill');
     const cheerLabel = document.getElementById('cheer-label');
     const creditsPill = document.getElementById('credits-pill');
+    const refPill = document.getElementById('ref-pill');
+    const bountySubmitBtn = document.getElementById('bounty-submit-btn');
 
     // Persist buyerName in localStorage
     const STORAGE_KEY = 'netwar_buyer_name';
@@ -604,12 +937,73 @@
       renderTargets();
     });
 
-    function showToast(msg) {
+    function showToast(msg, { success = false, duration = 3200 } = {}) {
       const box = document.getElementById('toast');
       box.textContent = msg;
+      box.classList.toggle('toast-success', Boolean(success));
       box.classList.add('show');
       clearTimeout(box._t);
-      box._t = setTimeout(() => box.classList.remove('show'), 3200);
+      box._t = setTimeout(() => {
+        box.classList.remove('show', 'toast-success');
+      }, duration);
+    }
+
+    // Stripe Checkout return banner (?success=1 or ?canceled=1) + clean URL strip
+    (function handleStripeReturnBanner() {
+      const isSuccess = urlParams.get('success') === '1';
+      const isCanceled = urlParams.get('canceled') === '1';
+      if (!isSuccess && !isCanceled) return;
+
+      if (isSuccess) {
+        showToast('✅ Payment confirmed! Your tactical drop is live on the map!', {
+          success: true,
+          duration: 5000
+        });
+      } else if (isCanceled) {
+        showToast('Checkout cancelled — no charge made.', { duration: 3800 });
+      }
+
+      const cleanParams = new URLSearchParams(window.location.search);
+      cleanParams.delete('success');
+      cleanParams.delete('canceled');
+      cleanParams.delete('session_id');
+      const qs = cleanParams.toString();
+      const nextUrl = qs ? `${window.location.pathname}?${qs}` : window.location.pathname;
+      window.history.replaceState(null, '', nextUrl);
+    })();
+
+    function renderRefBadge() {
+      if (refHandle) {
+        refPill.style.display = '';
+        refPill.textContent = `🔗 Supporting @${refHandle}`;
+      } else {
+        refPill.style.display = 'none';
+      }
+    }
+    renderRefBadge();
+
+    function getBuyerName() {
+      const val = buyerInput.value.trim().slice(0, 24) || 'AnonViewer';
+      localStorage.setItem(STORAGE_KEY, val);
+      return val;
+    }
+
+    async function startStripeCheckout(payload) {
+      const resp = await fetch('/api/checkout/create', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload)
+      });
+      let data = {};
+      try {
+        data = await resp.json();
+      } catch {
+        data = {};
+      }
+      if (!resp.ok || !data.url) {
+        throw new Error(data.error || data.message || 'Unable to start Stripe Checkout');
+      }
+      window.location.href = data.url;
     }
 
     function isPlayerClashing(playerId) {
@@ -666,19 +1060,25 @@
     }
 
     function renderCreditsPill() {
+      creditsPill.classList.remove('admin', 'low', 'stripe-live');
+      if (stripeEnabled) {
+        creditsPill.style.display = '';
+        creditsPill.classList.add('stripe-live');
+        creditsPill.textContent = '💳 LIVE STRIPE CHECKOUT';
+        return;
+      }
       if (betaCredits === undefined && !isAdminSession) {
         creditsPill.style.display = 'none';
         return;
       }
       creditsPill.style.display = '';
-      creditsPill.classList.remove('admin', 'low');
       if (betaCredits == null) {
         creditsPill.classList.add('admin');
         creditsPill.textContent = '💳 ∞ Admin';
       } else {
         const amt = Math.max(0, Math.round(Number(betaCredits) || 0));
         if (amt < 20) creditsPill.classList.add('low');
-        creditsPill.textContent = `💳 Beta Credits: $${amt.toLocaleString()}`;
+        creditsPill.textContent = `🧪 BETA CREDITS: $${amt.toLocaleString()}`;
       }
     }
 
@@ -686,6 +1086,7 @@
       const day = campaign?.day ?? 1;
       const total = campaign?.totalDays ?? 30;
       document.getElementById('day-pill').textContent = `Day ${day} / ${total}`;
+      renderRefBadge();
       renderCreditsPill();
     }
 
@@ -702,6 +1103,7 @@
         wrap.innerHTML = '<div class="empty-targets">No matching streamers on the map yet.</div>';
         activeInfectedSet = new Set();
         updateCheerHeader();
+        renderBountyBoard();
         return;
       }
 
@@ -762,10 +1164,12 @@
           selectedHandle = btn.dataset.handle;
           renderTargets();
           updateItemButtons();
+          renderBountyBoard();
         };
       });
 
       updateCheerHeader();
+      renderBountyBoard();
     }
 
     function updateCheerButton() {
@@ -811,23 +1215,59 @@
       updateCheerButton();
     }
 
+    function formatSplitPillText(item) {
+      const side = item.side || 'help';
+      const defaultSplits =
+        side === 'sabotage'
+          ? { s: 0.25, p: 0.5, h: 0.25 }
+          : side === 'cosmetic'
+            ? { s: 0.2, p: 0.3, h: 0.5 }
+            : { s: 0.5, p: 0.3, h: 0.2 };
+
+      const sVal = item.streamerSplit != null ? Number(item.streamerSplit) : defaultSplits.s;
+      const pVal = item.prizePoolSplit != null ? Number(item.prizePoolSplit) : defaultSplits.p;
+      const hVal = item.platformSplit != null ? Number(item.platformSplit) : defaultSplits.h;
+
+      const sPct = Math.round(sVal * 100);
+      const pPct = Math.round(pVal * 100);
+      const hPct = Math.round(hVal * 100);
+
+      if (side === 'sabotage') {
+        return `🩹 ${sPct}% Hazard Pay · 🏆 ${pPct}% Pool · ⚙️ ${hPct}% Host`;
+      }
+      if (side === 'cosmetic') {
+        return `🔗 ${sPct}% Referral · 🏆 ${pPct}% Pool · ⚙️ ${hPct}% Host`;
+      }
+      return `💵 ${sPct}% Streamer · 🏆 ${pPct}% Pool · ⚙️ ${hPct}% Host`;
+    }
+
+    function getItemCdKey(item) {
+      return item.side === 'cosmetic' ? `global:${item.id}` : `${selectedHandle}:${item.id}`;
+    }
+
     function getItemButtonState(item, target, now) {
-      const isSpatial = item.effect?.type !== 'fund';
-      const undeployedBlocked = Boolean(target && isSpatial && isTargetUndeployed(target));
-      const restingBlocked = Boolean(target && item.requiresLive && !isPlayerLive(target));
-      const noTarget = !target;
-      const cdKey = `${selectedHandle}:${item.id}`;
+      const isCosmetic = item.side === 'cosmetic';
+      const isSpatial = !isCosmetic && item.effect?.type !== 'fund';
+      const undeployedBlocked = Boolean(!isCosmetic && target && isSpatial && isTargetUndeployed(target));
+      const restingBlocked = Boolean(!isCosmetic && target && item.requiresLive && !isPlayerLive(target));
+      const noTarget = !isCosmetic && !target;
+      const cdKey = getItemCdKey(item);
       const cdRemMs = Math.max(0, (itemCooldowns.get(cdKey) || 0) - now);
       const cdSecs = Math.ceil(cdRemMs / 1000);
       const isPending = pendingPurchases.has(cdKey);
 
       const isDisabled = noTarget || undeployedBlocked || restingBlocked || cdRemMs > 0 || isPending;
 
-      let btnText = `Deploy ${item.name} ($${item.price})`;
+      let btnText = stripeEnabled
+        ? `💳 Checkout ${item.name} ($${item.price})`
+        : isCosmetic
+          ? `⭐ Unlock ${item.name} ($${item.price})`
+          : `Deploy ${item.name} ($${item.price})`;
+
       if (noTarget) btnText = 'Select a Target First';
       else if (undeployedBlocked) btnText = 'Target Not Deployed';
       else if (restingBlocked) btnText = 'Target is Resting';
-      else if (isPending) btnText = 'Confirming...';
+      else if (isPending) btnText = stripeEnabled ? 'Opening Stripe Checkout...' : 'Confirming...';
       else if (cdRemMs > 0) btnText = `Cooldown ${cdSecs}s...`;
 
       let noteText = '';
@@ -871,20 +1311,21 @@
     }
 
     function handlePurchaseResult(res, fallbackHandle, fallbackItemId) {
-      const handle = res?.targetHandle || fallbackHandle || selectedHandle;
       const itemId = res?.itemId || fallbackItemId;
-      if (handle && itemId) clearPendingPurchase(`${handle}:${itemId}`);
+      const itemObj = items.find((i) => i.id === itemId);
+      const isCosmetic = itemObj?.side === 'cosmetic';
+      const handle = res?.targetHandle || fallbackHandle || selectedHandle;
+      const key = isCosmetic ? `global:${itemId}` : `${handle}:${itemId}`;
+      if (itemId) clearPendingPurchase(key);
 
       if (res && 'betaCredits' in res) {
         betaCredits = res.betaCredits;
         renderCreditsPill();
       }
 
-      if (res && handle && itemId) {
-        const key = `${handle}:${itemId}`;
+      if (res && itemId) {
         if (res.ok === true) {
-          const item = items.find((i) => i.id === itemId);
-          const cdUntil = Number(res.cooldownUntil) || (Date.now() + (item?.cooldownMs || 5000));
+          const cdUntil = Number(res.cooldownUntil) || (Date.now() + (itemObj?.cooldownMs || 5000));
           itemCooldowns.set(key, cdUntil);
         } else if (Number(res.cooldownUntil) > Date.now()) {
           itemCooldowns.set(key, Number(res.cooldownUntil));
@@ -894,44 +1335,256 @@
       updateItemButtons();
     }
 
+    function getActiveBounties() {
+      return (bounties || [])
+        .filter((b) => b && (!b.status || b.status === 'active' || b.status === 'open'))
+        .slice()
+        .sort((a, b) => getBountyAmount(b) - getBountyAmount(a));
+    }
+
+    function getBountyAmount(b) {
+      if (!b) return 0;
+      if (b.amount != null && Number.isFinite(Number(b.amount))) return Number(b.amount);
+      if (b.amountDollars != null && Number.isFinite(Number(b.amountDollars))) return Number(b.amountDollars);
+      if (b.amountCents != null && Number.isFinite(Number(b.amountCents))) return Number(b.amountCents) / 100;
+      if (b.amount_cents != null && Number.isFinite(Number(b.amount_cents))) return Number(b.amount_cents) / 100;
+      return 0;
+    }
+
+    function getBountyHunterPayout(b, amt) {
+      if (b?.hunterCut != null && Number.isFinite(Number(b.hunterCut))) return Number(b.hunterCut);
+      if (b?.hunterPayout != null && Number.isFinite(Number(b.hunterPayout))) return Number(b.hunterPayout);
+      if (b?.hunterCutCents != null && Number.isFinite(Number(b.hunterCutCents))) return Number(b.hunterCutCents) / 100;
+      if (b?.hunterPayoutCents != null && Number.isFinite(Number(b.hunterPayoutCents))) return Number(b.hunterPayoutCents) / 100;
+      if (b?.hunter_cut_cents != null && Number.isFinite(Number(b.hunter_cut_cents))) return Number(b.hunter_cut_cents) / 100;
+      if (b?.hunter_payout_cents != null && Number.isFinite(Number(b.hunter_payout_cents))) return Number(b.hunter_payout_cents) / 100;
+      return Math.round(amt * 70) / 100;
+    }
+
+    function formatDollarsSmart(val) {
+      const n = Number(val) || 0;
+      return Number.isInteger(n) ? `$${n.toLocaleString()}` : `$${n.toFixed(2)}`;
+    }
+
+    function renderBountyBoard() {
+      const activeList = getActiveBounties();
+      document.getElementById('count-bounty').textContent = activeList.length;
+
+      const target = getSelectedPlayer();
+      const targetPill = document.getElementById('bounty-target-pill');
+      if (target) {
+        const fac = factions[target.faction_id];
+        const col = safeColor(fac?.color, '#f43f5e');
+        targetPill.innerHTML = `
+          <span class="swatch" style="background:${col};"></span>
+          <span>Target: ${escapeHtml(target.handle)}</span>
+          <span style="color:#94a3b8; font-weight:700;">(${escapeHtml(fac?.name || 'Rival')})</span>
+        `;
+      } else {
+        targetPill.textContent = 'Select a rival streamer above';
+      }
+
+      const tiers = Array.isArray(bountyTiers) && bountyTiers.length ? bountyTiers : [25, 50, 100];
+      if (!tiers.includes(selectedBountyTier)) selectedBountyTier = tiers[0];
+
+      const tiersWrap = document.getElementById('bounty-tiers');
+      tiersWrap.innerHTML = tiers
+        .map((amt) => {
+          const hunterWin = Math.round(amt * 70) / 100;
+          const isSel = amt === selectedBountyTier;
+          return `
+            <button type="button" class="tier-btn ${isSel ? 'selected' : ''}" data-tier="${amt}">
+              <span class="tier-price">$${amt}</span>
+              <span class="tier-payout">Hunter Wins ${formatDollarsSmart(hunterWin)}</span>
+            </button>
+          `;
+        })
+        .join('');
+
+      tiersWrap.querySelectorAll('.tier-btn[data-tier]').forEach((btn) => {
+        btn.onclick = () => {
+          selectedBountyTier = Number(btn.dataset.tier);
+          renderBountyBoard();
+        };
+      });
+
+      const previewWin = Math.round(selectedBountyTier * 70) / 100;
+      document.getElementById('bounty-payout-preview').textContent = `Hunter Wins ${formatDollarsSmart(previewWin)}`;
+
+      bountySubmitBtn.disabled = !target || bountyPending;
+      if (!target) {
+        bountySubmitBtn.textContent = 'Select a Rival Streamer First';
+      } else if (bountyPending) {
+        bountySubmitBtn.textContent = stripeEnabled ? 'Opening Stripe Checkout...' : 'Posting Hit Contract...';
+      } else {
+        bountySubmitBtn.textContent = stripeEnabled
+          ? `💳 Checkout & Post $${selectedBountyTier} Hit Contract on ${target.handle}`
+          : `💀 Post $${selectedBountyTier} Hit Contract on ${target.handle}`;
+      }
+
+      document.getElementById('contracts-count-label').textContent = `${activeList.length} Open`;
+      const listEl = document.getElementById('active-bounties-list');
+      if (!activeList.length) {
+        listEl.innerHTML = '<div class="empty-targets">No active hit contracts yet &mdash; post the first bounty on a rival streamer!</div>';
+        return;
+      }
+
+      listEl.innerHTML = activeList
+        .map((b) => {
+          const tHandle = b.targetHandle || b.target_handle || 'Rival';
+          const amt = getBountyAmount(b);
+          const hunterWin = getBountyHunterPayout(b, amt);
+          const poster = b.posterName || b.buyerName || b.poster_name || 'AnonViewer';
+          const matchedPlayer = players.find((p) => p && String(p.handle || '').toLowerCase() === String(tHandle).toLowerCase());
+          const facId = matchedPlayer?.faction_id ?? b.targetFactionId ?? b.factionId;
+          const fac = factions[facId];
+          const col = safeColor(b.factionColor || fac?.color, '#f43f5e');
+          const facName = b.factionName || fac?.name || '';
+          return `
+            <div class="contract-row">
+              <div class="contract-left">
+                <span class="swatch" style="background:${col};"></span>
+                <div>
+                  <div class="contract-target" style="color:${col};">${escapeHtml(tHandle)}${facName ? ` <span style="color:#94a3b8; font-size:11.5px; font-weight:700;">(${escapeHtml(facName)})</span>` : ''}</div>
+                  <div class="contract-poster">Posted by <strong>${escapeHtml(poster)}</strong>${b.createdAt ? ` &middot; ${escapeHtml(timeAgo(b.createdAt))}` : ''}</div>
+                </div>
+              </div>
+              <div class="contract-right">
+                <span class="contract-bounty-badge">&#x1F480; ${formatDollarsSmart(amt)} Bounty</span>
+                <span class="contract-hunter-badge">&#x1F3AF; Hunter Wins ${formatDollarsSmart(hunterWin)}</span>
+              </div>
+            </div>
+          `;
+        })
+        .join('');
+    }
+
+    function handleBountyResult(res) {
+      bountyPending = false;
+      if (res && 'betaCredits' in res) {
+        betaCredits = res.betaCredits;
+        renderCreditsPill();
+      }
+      if (res && Array.isArray(res.bounties)) {
+        bounties = res.bounties;
+      }
+      if (res?.ok) {
+        showToast(res.message || `💀 Hit Contract posted on ${res.targetHandle || selectedHandle}!`, { success: true });
+      } else if (res && (res.error || res.message)) {
+        showToast(res.error || res.message);
+      }
+      renderBountyBoard();
+    }
+
+    bountySubmitBtn.onclick = async () => {
+      const target = getSelectedPlayer();
+      if (!target) return showToast('Select a rival streamer first!');
+      if (bountyPending) return;
+
+      const buyerName = getBuyerName();
+      bountyPending = true;
+      renderBountyBoard();
+
+      if (stripeEnabled) {
+        try {
+          await startStripeCheckout({
+            kind: 'bounty',
+            targetHandle: target.handle,
+            amount: selectedBountyTier,
+            buyerName,
+            refHandle: refHandle || undefined
+          });
+        } catch (err) {
+          bountyPending = false;
+          renderBountyBoard();
+          showToast(err?.message || 'Stripe Checkout failed.');
+        }
+        return;
+      }
+
+      const safety = setTimeout(() => {
+        if (bountyPending) {
+          bountyPending = false;
+          renderBountyBoard();
+        }
+      }, 5000);
+
+      socket.emit(
+        'postBounty',
+        {
+          targetHandle: target.handle,
+          amount: selectedBountyTier,
+          buyerName,
+          refHandle: refHandle || undefined
+        },
+        (res) => {
+          clearTimeout(safety);
+          handleBountyResult(res);
+        }
+      );
+    };
+
     function renderItems() {
       const helpList = items.filter((i) => i.side === 'help');
       const sabList = items.filter((i) => i.side === 'sabotage');
+      const cosList = items.filter((i) => i.side === 'cosmetic');
+
       document.getElementById('count-help').textContent = helpList.length;
       document.getElementById('count-sabotage').textContent = sabList.length;
+      document.getElementById('count-bounty').textContent = getActiveBounties().length;
+      document.getElementById('count-cosmetic').textContent = cosList.length;
 
-      const tabHelp = document.getElementById('tab-help');
-      const tabSab = document.getElementById('tab-sabotage');
-      tabHelp.className = `tab-btn ${activeTab === 'help' ? 'active-help' : ''}`;
-      tabSab.className = `tab-btn ${activeTab === 'sabotage' ? 'active-sabotage' : ''}`;
+      document.getElementById('tab-help').className = `tab-btn ${activeTab === 'help' ? 'active-help' : ''}`;
+      document.getElementById('tab-sabotage').className = `tab-btn ${activeTab === 'sabotage' ? 'active-sabotage' : ''}`;
+      document.getElementById('tab-bounty').className = `tab-btn ${activeTab === 'bounty' ? 'active-bounty' : ''}`;
+      document.getElementById('tab-cosmetic').className = `tab-btn ${activeTab === 'cosmetic' ? 'active-cosmetic' : ''}`;
 
-      const list = activeTab === 'help' ? helpList : sabList;
+      const grid = document.getElementById('shop-grid');
+      const bountyPanel = document.getElementById('bounty-panel');
+
+      if (activeTab === 'bounty') {
+        grid.style.display = 'none';
+        bountyPanel.classList.add('active');
+        renderBountyBoard();
+        return;
+      }
+
+      bountyPanel.classList.remove('active');
+      grid.style.display = 'grid';
+
+      const list = activeTab === 'sabotage' ? sabList : activeTab === 'cosmetic' ? cosList : helpList;
+      if (!list.length) {
+        grid.innerHTML = '<div class="empty-targets">No items available in this category yet.</div>';
+        return;
+      }
+
       const target = getSelectedPlayer();
       const now = Date.now();
-      const grid = document.getElementById('shop-grid');
 
       grid.innerHTML = list
         .map((item) => {
           const isSab = item.side === 'sabotage';
+          const isCos = item.side === 'cosmetic';
+          const sideCls = isSab ? 'side-sabotage' : isCos ? 'side-cosmetic' : 'side-help';
+
           const pipsFilled = Math.max(1, Math.min(5, Math.round(((item.clashSwing || 0) / 15) * 5)));
           const pipCls = isSab ? 'on-sabotage' : 'on-help';
           const pipsHtml = Array.from({ length: 5 }, (_, idx) =>
             `<span class="pip ${idx < pipsFilled ? pipCls : ''}"></span>`
           ).join('');
 
-          const poolDollars = isSab
-            ? item.price
-            : Math.round(item.price * (item.prizePoolSplit || 0));
-          const chestDollars = isSab
-            ? 0
-            : (item.effect?.type === 'fund'
+          const chestDollars =
+            isSab || isCos
+              ? 0
+              : item.effect?.type === 'fund'
                 ? item.effect.amount
-                : Math.round(item.price * (item.warChestSplit || 0)));
+                : Math.round(item.price * (item.warChestSplit || 0));
 
+          const splitText = formatSplitPillText(item);
           const st = getItemButtonState(item, target, now);
 
           return `
-            <article class="item-card ${isSab ? 'side-sabotage' : 'side-help'} ${st.cardDimmed ? 'is-disabled' : ''}">
+            <article class="item-card ${sideCls} ${st.cardDimmed ? 'is-disabled' : ''}">
               <div>
                 <div class="item-top">
                   <div class="item-title">
@@ -946,14 +1599,16 @@
 
               <div>
                 <div class="item-metrics">
-                  <div class="swing-row">
-                    <span>Clash Swing (${isSab ? '-' : '+'}${item.clashSwing || 0})</span>
-                    <span class="pips" title="Clash Swing ${item.clashSwing || 0}/15">${pipsHtml}</span>
-                  </div>
-                  <div class="pool-row">
-                    <span>+$${poolDollars} to Prize Pool</span>
-                    ${chestDollars > 0 ? `<span class="chest-note">+$${chestDollars} War Chest</span>` : '<span class="chest-note">100% Prize Pool</span>'}
-                  </div>
+                  ${
+                    isCos
+                      ? `<div class="cosmetic-note-row"><span>✨ 100% Cosmetic Flair</span><span>Zero P2W · No Target Needed</span></div>`
+                      : `<div class="swing-row">
+                          <span>Clash Swing (${isSab ? '-' : '+'}${item.clashSwing || 0})</span>
+                          <span class="pips" title="Clash Swing ${item.clashSwing || 0}/15">${pipsHtml}</span>
+                        </div>`
+                  }
+                  <div class="split-pill-bar">${escapeHtml(splitText)}</div>
+                  ${chestDollars > 0 ? `<div class="chest-bonus-row"><span>🏰 Faction Bonus</span><span>+$${chestDollars} War Chest</span></div>` : ''}
                 </div>
                 <button type="button"
                   class="buy-btn"
@@ -969,39 +1624,62 @@
         .join('');
 
       grid.querySelectorAll('button[data-item-id]').forEach((btn) => {
-        btn.onclick = () => {
+        btn.onclick = async () => {
           const itemId = btn.dataset.itemId;
           const item = items.find((i) => i.id === itemId);
+          if (!item) return;
+
+          const isCos = item.side === 'cosmetic';
           const targetPlayer = getSelectedPlayer();
-          if (!item || !targetPlayer) return showToast('Select a streamer first!');
-          if (item.effect?.type !== 'fund' && isTargetUndeployed(targetPlayer)) {
+          if (!isCos && !targetPlayer) return showToast('Select a streamer first!');
+          if (!isCos && item.effect?.type !== 'fund' && isTargetUndeployed(targetPlayer)) {
             return showToast(`${targetPlayer.handle} is not deployed on the map yet.`);
           }
-          if (item.requiresLive && !isPlayerLive(targetPlayer)) {
+          if (!isCos && item.requiresLive && !isPlayerLive(targetPlayer)) {
             return showToast(`${targetPlayer.handle} is Resting — pick a LIVE target.`);
           }
-          const cdKey = `${targetPlayer.handle}:${item.id}`;
+
+          const cdKey = getItemCdKey(item);
           if ((itemCooldowns.get(cdKey) || 0) > Date.now() || pendingPurchases.has(cdKey)) return;
 
-          const buyerName = buyerInput.value.trim().slice(0, 24) || 'AnonViewer';
-          localStorage.setItem(STORAGE_KEY, buyerName);
+          const buyerName = getBuyerName();
+          const targetHandle = isCos ? (selectedHandle || undefined) : targetPlayer.handle;
 
           const safetyTimer = setTimeout(() => {
             pendingPurchases.delete(cdKey);
             updateItemButtons();
-          }, 5000);
+          }, 8000);
           pendingPurchases.set(cdKey, safetyTimer);
           updateItemButtons();
+
+          if (stripeEnabled) {
+            try {
+              await startStripeCheckout({
+                kind: isCos ? 'swarm_pass' : 'shop',
+                itemId: item.id,
+                targetHandle,
+                amount: item.price,
+                buyerName,
+                refHandle: refHandle || undefined
+              });
+            } catch (err) {
+              clearPendingPurchase(cdKey);
+              updateItemButtons();
+              showToast(err?.message || 'Stripe Checkout failed.');
+            }
+            return;
+          }
 
           socket.emit(
             'viewerPurchase',
             {
               itemId: item.id,
-              targetHandle: targetPlayer.handle,
-              buyerName
+              targetHandle,
+              buyerName,
+              refHandle: refHandle || undefined
             },
             (res) => {
-              handlePurchaseResult(res, targetPlayer.handle, item.id);
+              handlePurchaseResult(res, targetHandle, item.id);
             }
           );
         };
@@ -1010,7 +1688,9 @@
 
     function timeAgo(ts) {
       if (!ts) return '';
-      const sec = Math.max(0, Math.floor((Date.now() - ts) / 1000));
+      const ms = typeof ts === 'number' ? ts : Date.parse(ts);
+      if (!Number.isFinite(ms)) return '';
+      const sec = Math.max(0, Math.floor((Date.now() - ms) / 1000));
       if (sec < 60) return `${sec}s ago`;
       const min = Math.floor(sec / 60);
       if (min < 60) return `${min}m ago`;
@@ -1058,8 +1738,7 @@
         return showToast(`💤 ${target.handle} is Resting — Free Cheer is paused while offline.`);
       }
       if (Date.now() < cheerCooldownUntil) return;
-      const buyerName = buyerInput.value.trim().slice(0, 24) || 'AnonViewer';
-      localStorage.setItem(STORAGE_KEY, buyerName);
+      const buyerName = getBuyerName();
 
       socket.emit('sendTestChat', {
         targetHandle: target.handle,
@@ -1075,7 +1754,8 @@
 
     document.querySelectorAll('.tab-btn').forEach((btn) => {
       btn.onclick = () => {
-        activeTab = btn.dataset.tab === 'sabotage' ? 'sabotage' : 'help';
+        const next = btn.dataset.tab;
+        activeTab = VALID_TABS.has(next) ? next : 'help';
         renderItems();
       };
     });
@@ -1089,13 +1769,20 @@
       handlePurchaseResult(res);
     });
 
+    socket.on('bountyResult', (res) => {
+      handleBountyResult(res);
+    });
+
     socket.on('init', (data) => {
       items = data.items || [];
       players = (data.players || []).filter((p) => p && !p.isDecoy);
       factions = data.factions || {};
       clashes = data.clashes || [];
       recentDrops = data.recentDrops || [];
+      bounties = Array.isArray(data.bounties) ? data.bounties : [];
+      if (Array.isArray(data.bountyTiers) && data.bountyTiers.length) bountyTiers = data.bountyTiers;
       campaign = data.campaign || null;
+      if ('stripeEnabled' in data) stripeEnabled = Boolean(data.stripeEnabled);
       if ('betaCredits' in data) betaCredits = data.betaCredits;
       isAdminSession = Boolean(data.isAdmin || data.role === 'admin' || data.me?.isAdmin);
       document.getElementById('prize-pool').textContent = Number(data.prizePool || 0).toLocaleString();
@@ -1110,13 +1797,22 @@
       if (data.players) players = data.players.filter((p) => p && !p.isDecoy);
       factions = data.factions || factions;
       recentDrops = data.recentDrops || recentDrops;
+      if (Array.isArray(data.bounties)) bounties = data.bounties;
+      if (Array.isArray(data.bountyTiers) && data.bountyTiers.length) bountyTiers = data.bountyTiers;
       campaign = data.campaign || campaign;
+      const prevStripe = stripeEnabled;
+      if ('stripeEnabled' in data) stripeEnabled = Boolean(data.stripeEnabled);
       if ('betaCredits' in data) betaCredits = data.betaCredits;
       document.getElementById('prize-pool').textContent = Number(data.prizePool || 0).toLocaleString();
       renderHeader();
       renderTargets();
-      if (!document.querySelector('#shop-grid .buy-btn[data-item-id]')) renderItems();
-      else updateItemButtons();
+      if (activeTab === 'bounty') {
+        renderBountyBoard();
+      } else if (prevStripe !== stripeEnabled || !document.querySelector('#shop-grid .buy-btn[data-item-id]')) {
+        renderItems();
+      } else {
+        updateItemButtons();
+      }
       renderRecentDrops();
     });
 
@@ -1149,6 +1845,11 @@
         const nextKey = data.clashes.map((c) => `${c.aId}:${c.bId}`).join(',');
         clashes = data.clashes;
         if (prevKey !== nextKey) targetsChanged = true;
+      }
+      if (Array.isArray(data.bounties)) {
+        bounties = data.bounties;
+        if (activeTab === 'bounty') renderBountyBoard();
+        else document.getElementById('count-bounty').textContent = getActiveBounties().length;
       }
       if (data.campaign && data.campaign.day !== campaign?.day) {
         campaign = data.campaign;

@@ -18,7 +18,9 @@ import { CrateController } from './src/sim/crates.js';
 import { TrooperSystem } from './src/sim/troopers.js';
 import { ElectronicWarfareSystem } from './src/sim/ew.js';
 import { DiplomacyController } from './src/diplomacy.js';
-import { ITEMS, getItemById } from './src/items.js';
+import { ITEMS, BOUNTY_TIERS, BOUNTY_SPLITS, computeSplitCents, getItemById } from './src/items.js';
+import { isStripeConfigured, createStripeCheckoutSession, verifyStripeWebhookSignature } from './src/payments.js';
+import { PgSessionStore } from './src/pgSessionStore.js';
 import { ChatFuelManager } from './src/chat/manager.js';
 import * as timelapse from './src/timelapse.js';
 
@@ -32,21 +34,37 @@ const USING_DEV_SESSION_SECRET = !process.env.SESSION_SECRET;
 
 const app = express();
 app.set('trust proxy', 1);
+// Mount Stripe webhook with raw body BEFORE express.json so HMAC-SHA256 verifies exact bytes!
+app.post('/api/stripe-webhook', express.raw({ type: 'application/json', limit: '64kb' }), (req, res) =>
+  handleStripeWebhook(req, res)
+);
 app.use(express.json({ limit: '16kb' }));
 
 const server = http.createServer(app);
 const io = new Server(server, { maxHttpBufferSize: 1e5 });
 
-const sessionMiddleware = session({
-  secret: process.env.SESSION_SECRET || 'netwar_ctf_dev_secret',
-  resave: false,
-  saveUninitialized: false,
-  cookie: {
-    maxAge: 14 * 24 * 60 * 60 * 1000,
-    sameSite: 'lax',
-    secure: process.env.COOKIE_SECURE === 'true'
-  }
-});
+let activeSessionStore = null;
+let activeSessionMiddleware = null;
+
+function buildSessionMiddleware(pgStore = null) {
+  const opts = {
+    secret: process.env.SESSION_SECRET || 'netwar_ctf_dev_secret',
+    resave: false,
+    saveUninitialized: false,
+    cookie: {
+      maxAge: 14 * 24 * 60 * 60 * 1000,
+      sameSite: 'lax',
+      secure: process.env.COOKIE_SECURE === 'true'
+    }
+  };
+  if (pgStore) opts.store = pgStore;
+  return session(opts);
+}
+
+const sessionMiddleware = (req, res, next) => {
+  if (!activeSessionMiddleware) return next();
+  return activeSessionMiddleware(req, res, next);
+};
 
 app.use(sessionMiddleware);
 io.engine.use(sessionMiddleware);
@@ -74,6 +92,7 @@ const targetItemCooldowns = new Map(); // `${targetPlayerId}:${itemId}` -> expir
 const hubBountyCooldowns = new Map(); // hubId -> expiresAt
 const crateBlockedNoticeAt = new Map(); // `${playerId}:${crateId}` -> lastToastAt
 const sessionBetaCredits = new Map(); // sessionId -> remaining beta credits
+const swarmPassSessions = new Set(); // sessionId -> unlocked via Stripe webhook even across redirects
 const chatIngestRate = new Map(); // ip -> { count, resetAt }
 const loginIpLastAt = new Map(); // ip -> lastLoginMs
 
@@ -96,6 +115,26 @@ function isSocketAdmin(socket) {
   if (DEV_ADMIN_ENABLED) return true;
   const ku = socket.request.session?.kickUser;
   return Boolean(ku && ADMIN_KICK_IDS.has(String(ku.id)));
+}
+
+function isHttpAdmin(req) {
+  if (DEV_ADMIN_ENABLED) return true;
+  const ku = req.session?.kickUser;
+  return Boolean(ku && ADMIN_KICK_IDS.has(String(ku.id)));
+}
+
+function socketHasSwarmPass(sock) {
+  if (!sock) return false;
+  if (sock.request?.session?.hasSwarmPass) return true;
+  const sid = sock.request?.sessionID;
+  if (sid && swarmPassSessions.has(sid)) {
+    if (sock.request?.session) {
+      sock.request.session.hasSwarmPass = true;
+      sock.request.session.save(() => {});
+    }
+    return true;
+  }
+  return false;
 }
 
 function sanitizeText(value, maxLen = 24) {
@@ -495,6 +534,7 @@ function publicPlayerSummary(p) {
     chatHype: p.chatHype,
     chat_platform: p.chat_platform,
     chat_channel: p.chat_channel,
+    earningsCents: Number(p.earnings_cents || 0),
     swarmActive: chatFuel.swarm.isRunning(p.id)
   };
 }
@@ -535,6 +575,11 @@ function broadcastWorldMeta() {
     recentDrops: store.state.recentDrops,
     items: ITEMS,
     prizePool: store.state.prizePool,
+    stripeEnabled: isStripeConfigured(),
+    bounties: store.getActiveBounties(),
+    bountyTiers: BOUNTY_TIERS,
+    bountySplits: BOUNTY_SPLITS,
+    revenueSummary: store.getRevenueSummary(),
     towerCosts: CONFIG.TOWER_COSTS,
     structureCaps: CONFIG.STRUCTURE_CAPS,
     proposal: diplomacy.getPublicProposal(),
@@ -551,13 +596,501 @@ function broadcastWorldMeta() {
       playersForBucket = filterPlayersForViewer(rawPlayers, viewerFacId, now);
       filteredByBucket.set(viewerFacId, playersForBucket);
     }
-    sock.emit('metaUpdate', { ...baseMeta, players: playersForBucket });
+    sock.emit('metaUpdate', {
+      ...baseMeta,
+      players: playersForBucket,
+      hasSwarmPass: socketHasSwarmPass(sock)
+    });
   }
 
   for (const [sockId, playerId] of onlinePlayers.entries()) {
     const s = io.sockets.sockets.get(sockId);
     const p = playersById.get(playerId);
     if (s && p) sendPrivateFactionCode(s, p);
+  }
+}
+
+// --- Unified Economy Fulfillment (Shop Drops, Swarm Pass & Hit Contract Bounties) ---
+function planEmergencyWall(target, eff) {
+  const tx = target?.x != null ? Math.round(target.x) : null;
+  const ty = target?.y != null ? Math.round(target.y) : null;
+  if (tx == null || ty == null) {
+    return { ok: false, reason: 'Target streamer must be deployed on the map.' };
+  }
+  const existingWalls = store.state.structures.filter(
+    (s) => s.factionId === target.faction_id && s.type === 'wall'
+  ).length;
+  if (existingWalls >= CONFIG.STRUCTURE_CAPS.wall) {
+    return { ok: false, reason: `Wall cap reached (${CONFIG.STRUCTURE_CAPS.wall}) for ${target.handle}'s faction.` };
+  }
+  const half = Math.floor((eff.length || 9) / 2);
+  let nx = 0;
+  let ny = -3;
+  const rivals = store.state.players.filter(
+    (pl) => pl.role === 'streamer' && pl.x != null && pl.faction_id !== target.faction_id
+  );
+  if (rivals.length) {
+    rivals.sort((a, b) => Math.hypot(a.x - tx, a.y - ty) - Math.hypot(b.x - tx, b.y - ty));
+    const r = rivals[0];
+    const d = Math.hypot(r.x - tx, r.y - ty) || 1;
+    nx = Math.round(((r.x - tx) / d) * 3);
+    ny = Math.round(((r.y - ty) / d) * 3);
+  }
+  const px = -ny;
+  const py = nx;
+  const pLen = Math.hypot(px, py) || 1;
+  const rawX1 = Math.max(1, Math.min(sim.W - 2, Math.round(tx + nx - (px / pLen) * half)));
+  const rawY1 = Math.max(1, Math.min(sim.H - 2, Math.round(ty + ny - (py / pLen) * half)));
+  const rawX2 = Math.max(1, Math.min(sim.W - 2, Math.round(tx + nx + (px / pLen) * half)));
+  const rawY2 = Math.max(1, Math.min(sim.H - 2, Math.round(ty + ny + (py / pLen) * half)));
+  const p1 = sim.isPlayable(rawX1, rawY1) ? { x: rawX1, y: rawY1 } : sim.snapToPlayableLand(rawX1, rawY1);
+  const p2 = sim.isPlayable(rawX2, rawY2) ? { x: rawX2, y: rawY2 } : sim.snapToPlayableLand(rawX2, rawY2);
+  const midX = (p1.x + p2.x) / 2;
+  const midY = (p1.y + p2.y) / 2;
+  const nearHub = sim.hubs.some((h) => Math.hypot(h.x - midX, h.y - midY) <= 3);
+  if (nearHub) {
+    return { ok: false, reason: 'Cannot deploy Emergency Wall directly on top of a City Hub!' };
+  }
+  return { ok: true, plannedWall: { x: p1.x, y: p1.y, x2: p2.x, y2: p2.y } };
+}
+
+function validateShopPurchase({ item, target = null, now = Date.now() }) {
+  if (!item) {
+    return { ok: false, reason: 'Invalid shop item.' };
+  }
+  const eff = item.effect || {};
+
+  // Zero-P2W Season 1 Swarm Pass does NOT require a map target!
+  if (eff.type === 'swarm_pass') {
+    return { ok: true, plannedWall: null };
+  }
+
+  if (!target || !store.state.factions[target.faction_id]) {
+    return { ok: false, reason: 'Invalid shop item or target.' };
+  }
+
+  const isMapTargeted = eff.type !== 'fund';
+  if (isMapTargeted && (target.role !== 'streamer' || target.x == null || target.y == null)) {
+    return {
+      ok: false,
+      reason: `${target.handle} must be a deployed streamer on the map for ${item.name}.`
+    };
+  }
+
+  const isTargetLive = target.is_bot || target.presence === 'live';
+  if (item.requiresLive && !isTargetLive) {
+    return {
+      ok: false,
+      reason: `${target.handle} is RESTING (offline) — ${item.name} requires a LIVE target.`
+    };
+  }
+
+  const cdKey = `${target.id}:${item.id}`;
+  const cdUntil = targetItemCooldowns.get(cdKey) || 0;
+  if (now < cdUntil) {
+    const secs = Math.ceil((cdUntil - now) / 1000);
+    return {
+      ok: false,
+      cooldownUntil: cdUntil,
+      reason: `${item.name} on ${target.handle} cooling down (${secs}s left).`
+    };
+  }
+
+  let plannedWall = null;
+  if (eff.type === 'wall') {
+    const wallPlan = planEmergencyWall(target, eff);
+    if (!wallPlan.ok) return { ok: false, reason: wallPlan.reason };
+    plannedWall = wallPlan.plannedWall;
+  }
+
+  return { ok: true, plannedWall };
+}
+
+async function executeShopPurchase({
+  item,
+  target = null,
+  buyer = 'AnonViewer',
+  refHandle = null,
+  mode = 'beta',
+  stripeSessionId = null,
+  socket = null,
+  sessionId = null,
+  plannedWall = null
+}) {
+  const now = Date.now();
+  const eff = item.effect || {};
+  const split = computeSplitCents(item.price, item);
+
+  // --- Season 1 Swarm Pass (Zero-P2W Cosmetic) ---
+  if (eff.type === 'swarm_pass') {
+    const cleanRef = sanitizeText(refHandle || '', 24);
+    const refPlayer = cleanRef
+      ? store.state.players.find(
+          (pl) => pl.handle.toLowerCase() === cleanRef.toLowerCase() && pl.role === 'streamer'
+        )
+      : target && target.role === 'streamer'
+        ? target
+        : null;
+
+    const streamerCutCents = refPlayer ? split.streamerCents : 0;
+    const platformCutCents = refPlayer ? split.platformCents : split.platformCents + split.streamerCents;
+
+    if (socket?.request?.session) {
+      socket.request.session.hasSwarmPass = true;
+      socket.request.session.save(() => {});
+    }
+    if (socket) {
+      troopers.setSwarmPass(socket.id, true);
+    }
+    const sid = sessionId || socket?.request?.sessionID || null;
+    if (sid) {
+      swarmPassSessions.add(sid);
+    }
+
+    await store.recordLedgerTx({
+      mode,
+      kind: 'swarm_pass',
+      stripeSessionId,
+      buyerName: buyer,
+      itemId: item.id,
+      itemName: item.name,
+      targetPlayerId: refPlayer?.id ?? null,
+      targetHandle: refPlayer?.handle ?? '',
+      factionId: refPlayer?.faction_id ?? null,
+      refHandle: refPlayer?.handle ?? null,
+      grossCents: split.grossCents,
+      warChestCut: 0,
+      streamerCutCents,
+      prizePoolCutCents: split.prizePoolCents,
+      platformCutCents,
+      creditPlayerId: refPlayer?.id ?? null
+    });
+
+    const refSuffix = refPlayer ? ` (20% → ${refPlayer.handle})` : '';
+    const msg = `⭐ ${buyer} unlocked the Season 1 Swarm Pass!${refSuffix}`;
+    io.emit('toast', { message: msg, sfx: 'boost' });
+    io.emit('overlayAlert', {
+      kind: 'buff',
+      targetHandle: refPlayer?.handle || buyer,
+      factionId: refPlayer?.faction_id ?? null,
+      buyerName: buyer,
+      item: item.id,
+      message: msg,
+      color: '#fbbf24'
+    });
+    broadcastWorldMeta();
+    return {
+      ok: true,
+      itemId: item.id,
+      targetHandle: refPlayer?.handle || '',
+      hasSwarmPass: true,
+      split
+    };
+  }
+
+  // --- Standard Tactical Shop Drops (Help / Sabotage) ---
+  if (!target || !store.state.factions[target.faction_id]) {
+    return { ok: false, reason: 'Invalid shop target.' };
+  }
+
+  const cdKey = `${target.id}:${item.id}`;
+  const nextCooldownUntil = item.cooldownMs ? now + item.cooldownMs : 0;
+  if (nextCooldownUntil) targetItemCooldowns.set(cdKey, nextCooldownUntil);
+
+  const fac = store.state.factions[target.faction_id];
+  const isOffensive = item.category === 'offensive';
+  const arePactAllies = (fa, fb) => diplomacy.arePactAllies(fa, fb, now);
+  const tx = target.x != null ? Math.round(target.x) : null;
+  const ty = target.y != null ? Math.round(target.y) : null;
+
+  const chestCut = isOffensive ? 0 : Math.round(item.price * (item.warChestSplit || 0));
+
+  await store.recordLedgerTx({
+    mode,
+    kind: 'shop',
+    stripeSessionId,
+    buyerName: buyer,
+    itemId: item.id,
+    itemName: item.name,
+    targetPlayerId: target.id,
+    targetHandle: target.handle,
+    factionId: fac.id,
+    refHandle: sanitizeText(refHandle || '', 24) || target.handle,
+    grossCents: split.grossCents,
+    warChestCut: chestCut,
+    streamerCutCents: split.streamerCents,
+    prizePoolCutCents: split.prizePoolCents,
+    platformCutCents: split.platformCents,
+    creditPlayerId: target.id
+  });
+
+  if (eff.type === 'fund') {
+    await store.updateWarChest(fac.id, fac.war_chest + eff.amount);
+  } else if (chestCut > 0) {
+    await store.updateWarChest(fac.id, fac.war_chest + chestCut);
+  }
+
+  let extraMsg = '';
+  let effectKind = isOffensive ? 'blast' : 'boost';
+
+  if (eff.type === 'speed') {
+    applySpeedModifier(target, eff.mult, eff.durationMs, { cleanseEmp: Boolean(eff.cleanseEmp) });
+    if (isOffensive) target.combatLogoutUntil = now + CONFIG.COMBAT_LOGOUT_MS;
+  } else if (eff.type === 'surge' && tx != null) {
+    sim.applySurge(tx, ty, target.faction_id, eff.radius, eff.amount, {
+      arePactAllies,
+      respectHomeShield: true
+    });
+  } else if (eff.type === 'wall') {
+    const resolvedWall = plannedWall || planEmergencyWall(target, eff).plannedWall || null;
+    if (resolvedWall) {
+      await store.addStructure({
+        type: 'wall',
+        x: resolvedWall.x,
+        y: resolvedWall.y,
+        x2: resolvedWall.x2,
+        y2: resolvedWall.y2,
+        factionId: target.faction_id,
+        ownerPlayerId: target.id
+      });
+    }
+  } else if (eff.type === 'shield_dome' && tx != null) {
+    await store.addStructure({
+      type: 'shield_dome',
+      x: tx,
+      y: ty,
+      factionId: target.faction_id,
+      ownerPlayerId: target.id,
+      expiresAt: now + (eff.durationMs || 45_000)
+    });
+  } else if (eff.type === 'structure' && tx != null) {
+    await store.addStructure({
+      type: eff.structureType,
+      x: tx,
+      y: ty,
+      factionId: target.faction_id,
+      ownerPlayerId: target.id
+    });
+  } else if (eff.type === 'bunker_buster' && tx != null) {
+    target.combatLogoutUntil = now + CONFIG.COMBAT_LOGOUT_MS;
+    sim.rebuildHomeShields(store.state);
+    const res = sim.breachAt(tx, ty, {
+      radius: eff.radius,
+      oozeDmg: eff.oozeDmg,
+      structDmg: eff.structDmg,
+      structures: store.state.structures,
+      defenderFactionId: target.faction_id
+    });
+
+    if (res.intercepted && res.interceptedDome) {
+      await store.removeStructureById(res.interceptedDome.id);
+      extraMsg += ' 🛡️ INTERCEPTED by Aegis Dome!';
+      effectKind = 'boost';
+    } else {
+      for (const bw of res.breachedWalls) {
+        await store.splitWallStructure(bw.wall, bw.stubs);
+      }
+      for (const ds of res.destroyedStructures) {
+        await store.removeStructureById(ds.id);
+      }
+      const killedJammers = ew.destroyJammersNear(tx, ty, eff.radius, target.faction_id);
+      if (killedJammers > 0) {
+        extraMsg += ' 📡 Signal Jammer knocked out!';
+      }
+      if (res.breachedWalls.length > 0) {
+        effectKind = 'wall_breach';
+        extraMsg += ` 💥 WALL BREACHED (${res.floodedCells} cells flooding)!`;
+        await store.logEvent('BREACH', `💥 WALL BREACH! ${buyer}'s Bunker Buster blew open ${target.handle}'s dam!`);
+        recordEventTimelapse('BREACH', `${buyer} breached ${target.handle}'s wall!`);
+      }
+    }
+  }
+
+  let capNote = '';
+  if (item.clashSwing) {
+    const nudge = combat.nudgeClashForPlayer(target.id, item.clashSwing, isOffensive, { isPaid: true });
+    if (nudge.capped) capNote = ' (Paid Clash Cap reached — chat decides!)';
+  }
+
+  const poolUsdStr = (split.prizePoolCents / 100).toFixed(2);
+  const message = `${buyer} deployed ${item.name} on ${target.handle}!${extraMsg}${capNote} (+$${poolUsdStr} Pool)`;
+  const playersById = new Map(store.state.players.map((pl) => [pl.id, pl]));
+  const sfx = isOffensive ? 'boom' : 'boost';
+
+  // Fog-safe effect & toast delivery: never leak jammed target (x, y) to enemy factions!
+  for (const [, sock] of io.sockets.sockets) {
+    const viewerFacId = getViewerFactionId(sock, playersById);
+    const targetJammed =
+      tx != null &&
+      ty != null &&
+      ew.isJammedForViewer(target.x, target.y, target.faction_id, viewerFacId, now);
+
+    if (!targetJammed && tx != null && ty != null) {
+      sock.emit('mapEffect', {
+        type: effectKind,
+        x: tx,
+        y: ty,
+        radius: eff.radius || 5,
+        color: isOffensive ? '#f43f5e' : fac.color
+      });
+      sock.emit('toast', {
+        message,
+        x: target.x,
+        y: target.y,
+        zoom: 6.4,
+        sfx
+      });
+    } else {
+      sock.emit('toast', { message, sfx });
+    }
+  }
+
+  io.emit('overlayAlert', {
+    kind: isOffensive ? 'sabotage' : 'buff',
+    targetHandle: target.handle,
+    factionId: target.faction_id,
+    buyerName: buyer,
+    item: item.id,
+    message,
+    color: isOffensive ? '#ff2a6d' : fac.color
+  });
+
+  broadcastWorldMeta();
+  return {
+    ok: true,
+    itemId: item.id,
+    targetHandle: target.handle,
+    cooldownUntil: nextCooldownUntil,
+    split
+  };
+}
+
+async function executeBountyPost({
+  target,
+  amountUsd,
+  posterName = 'AnonViewer',
+  mode = 'beta',
+  stripeSessionId = null
+}) {
+  const tier = Number(amountUsd);
+  if (!BOUNTY_TIERS.includes(tier)) {
+    return { ok: false, reason: `Invalid bounty tier. Choose $${BOUNTY_TIERS.join(', $')}.` };
+  }
+  if (!target || target.role !== 'streamer' || !store.state.factions[target.faction_id]) {
+    return { ok: false, reason: 'Target must be an active streamer.' };
+  }
+
+  const split = computeSplitCents(tier, {
+    streamerSplit: BOUNTY_SPLITS.hunter,
+    prizePoolSplit: BOUNTY_SPLITS.prizePool,
+    platformSplit: BOUNTY_SPLITS.platform
+  });
+
+  const bounty = await store.createBounty({
+    targetPlayerId: target.id,
+    targetHandle: target.handle,
+    targetFactionId: target.faction_id,
+    posterName,
+    amountCents: split.grossCents,
+    hunterCutCents: split.streamerCents,
+    prizePoolCutCents: split.prizePoolCents,
+    platformCutCents: split.platformCents,
+    mode,
+    stripeSessionId
+  });
+
+  const hunterUsd = (split.streamerCents / 100).toFixed(2);
+  const msg = `💀 HIT CONTRACT POSTED: $${tier} Bounty on ${target.handle}'s Flag! (Hunter earns $${hunterUsd})`;
+  await store.logEvent('BOUNTY', `${msg} — Posted by ${posterName}`);
+  io.emit('toast', { message: msg, sfx: 'clash' });
+  io.emit('overlayAlert', {
+    kind: 'bounty',
+    targetHandle: target.handle,
+    factionId: target.faction_id,
+    buyerName: posterName,
+    message: msg,
+    color: '#ef4444'
+  });
+  broadcastWorldMeta();
+  return { ok: true, bounty };
+}
+
+async function handleStripeWebhook(req, res) {
+  if (!isStripeConfigured()) {
+    return res.status(503).json({ ok: false, reason: 'Stripe webhook not configured.' });
+  }
+  const sig = verifyStripeWebhookSignature(
+    req.body,
+    req.headers['stripe-signature'],
+    process.env.STRIPE_WEBHOOK_SECRET
+  );
+  if (!sig.ok) {
+    return res.status(400).json({ ok: false, reason: sig.reason });
+  }
+
+  let event;
+  try {
+    const rawStr = Buffer.isBuffer(req.body) ? req.body.toString('utf8') : String(req.body || '');
+    event = JSON.parse(rawStr);
+  } catch {
+    return res.status(400).json({ ok: false, reason: 'Invalid JSON payload.' });
+  }
+
+  try {
+    if (event?.type === 'checkout.session.completed') {
+      const sess = event.data?.object;
+      if (!sess?.id) {
+        return res.status(400).json({ ok: false, reason: 'Missing Checkout Session ID.' });
+      }
+      if (await store.hasProcessedStripeSession(sess.id)) {
+        return res.json({ received: true, duplicate: true });
+      }
+
+      const meta = sess.metadata || {};
+      const kind = String(meta.kind || 'shop');
+      const buyer =
+        sanitizeText(meta.buyerName || sess.customer_details?.name || '', 24) || 'StripeViewer';
+      const targetHandle = String(meta.targetHandle || '');
+      const targetPlayerId = meta.targetPlayerId ? Number(meta.targetPlayerId) : null;
+      const target =
+        (targetPlayerId != null
+          ? store.state.players.find((pl) => pl.id === targetPlayerId)
+          : null) ||
+        (targetHandle
+          ? store.state.players.find((pl) => pl.handle.toLowerCase() === targetHandle.toLowerCase())
+          : null);
+
+      if (kind === 'bounty') {
+        const amountUsd = Number(meta.amountUsd || Math.round((sess.amount_total || 0) / 100));
+        await executeBountyPost({
+          target,
+          amountUsd,
+          posterName: buyer,
+          mode: 'stripe',
+          stripeSessionId: sess.id
+        });
+      } else {
+        const itemId = kind === 'swarm_pass' ? 'swarm_pass' : String(meta.itemId || '');
+        const item = getItemById(itemId);
+        if (item) {
+          const connectedSock = meta.socketId ? io.sockets.sockets.get(String(meta.socketId)) : null;
+          await executeShopPurchase({
+            item,
+            target,
+            buyer,
+            refHandle: meta.refHandle || null,
+            mode: 'stripe',
+            stripeSessionId: sess.id,
+            socket: connectedSock || null,
+            sessionId: meta.sessionId ? String(meta.sessionId) : null
+          });
+        }
+      }
+    }
+    return res.json({ received: true });
+  } catch (err) {
+    console.error('[Stripe Webhook] fulfillment error:', err);
+    return res.status(500).json({ ok: false, reason: 'Webhook fulfillment failed.' });
   }
 }
 
@@ -728,6 +1261,127 @@ app.post('/api/chat-ingest', (req, res) => {
     text: sanitizeText(text, 120)
   });
   res.json({ ok: true, ...result });
+});
+
+// --- Stripe Checkout Creation (Shop Drops, Hit Contract Bounties & Season 1 Swarm Pass) ---
+app.post('/api/checkout/create', async (req, res) => {
+  if (!isStripeConfigured()) {
+    return res.status(503).json({
+      ok: false,
+      reason: 'Stripe Checkout is not configured (Beta Credits mode is active).'
+    });
+  }
+
+  const body = req.body && typeof req.body === 'object' ? req.body : {};
+  const kind = String(body.kind || 'shop');
+  const buyer =
+    sanitizeText(body.buyerName || req.session?.kickUser?.username || '', 24) || 'AnonViewer';
+  const cleanRef = sanitizeText(body.refHandle || '', 24) || '';
+  const socketId = body.socketId ? String(body.socketId).slice(0, 64) : '';
+  const sessionId = req.sessionID ? String(req.sessionID).slice(0, 128) : '';
+
+  const rawReturn = typeof body.returnPath === 'string' ? body.returnPath.trim() : '/shop';
+  const safeReturn =
+    rawReturn.startsWith('/') && !rawReturn.startsWith('//') && !rawReturn.includes('..')
+      ? rawReturn.split('?')[0]
+      : '/shop';
+  const origin = (process.env.PUBLIC_URL || `${req.protocol}://${req.get('host')}`).replace(/\/+$/, '');
+
+  let title = '';
+  let description = '';
+  let amountCents = 0;
+  let metadata = {};
+
+  if (kind === 'bounty') {
+    const tier = Number(body.amountUsd ?? body.amount);
+    if (!BOUNTY_TIERS.includes(tier)) {
+      return res.status(400).json({
+        ok: false,
+        reason: `Invalid bounty tier. Choose $${BOUNTY_TIERS.join(', $')}.`
+      });
+    }
+    const targetHandle = String(body.targetHandle || '');
+    const target = store.state.players.find(
+      (pl) => pl.handle.toLowerCase() === targetHandle.toLowerCase() && pl.role === 'streamer'
+    );
+    if (!target || !store.state.factions[target.faction_id]) {
+      return res.status(400).json({ ok: false, reason: 'Target streamer not found.' });
+    }
+    amountCents = Math.round(tier * 100);
+    title = `Netwar Hit Contract: $${tier} Bounty on ${target.handle}`;
+    description = `70% to flag hunter, 15% Season Prize Pool, 15% Platform`;
+    metadata = {
+      kind: 'bounty',
+      targetHandle: target.handle,
+      targetPlayerId: String(target.id),
+      amountUsd: String(tier),
+      buyerName: buyer
+    };
+  } else if (kind === 'shop' || kind === 'swarm_pass') {
+    const resolvedItemId = kind === 'swarm_pass' ? 'swarm_pass' : String(body.itemId || '');
+    const item = getItemById(resolvedItemId);
+    if (!item) {
+      return res.status(400).json({ ok: false, reason: 'Invalid shop item.' });
+    }
+    const targetHandle = String(body.targetHandle || '');
+    const target = targetHandle
+      ? store.state.players.find((pl) => pl.handle.toLowerCase() === targetHandle.toLowerCase())
+      : null;
+
+    const validation = validateShopPurchase({ item, target });
+    if (!validation.ok) {
+      return res.status(400).json({
+        ok: false,
+        reason: validation.reason,
+        cooldownUntil: validation.cooldownUntil
+      });
+    }
+
+    amountCents = Math.round(item.price * 100);
+    title =
+      item.effect.type === 'swarm_pass'
+        ? `Netwar ${item.name}`
+        : `Netwar Drop: ${item.name} → ${target.handle}`;
+    description = item.desc;
+    metadata = {
+      kind: item.effect.type === 'swarm_pass' ? 'swarm_pass' : 'shop',
+      itemId: item.id,
+      targetHandle: target?.handle || '',
+      targetPlayerId: target ? String(target.id) : '',
+      buyerName: buyer,
+      refHandle: cleanRef,
+      socketId,
+      sessionId
+    };
+  } else {
+    return res.status(400).json({ ok: false, reason: 'Unsupported checkout kind.' });
+  }
+
+  const successUrl = `${origin}${safeReturn}?checkout=success&kind=${encodeURIComponent(metadata.kind)}&item=${encodeURIComponent(metadata.itemId || '')}`;
+  const cancelUrl = `${origin}${safeReturn}?checkout=cancel`;
+
+  const created = await createStripeCheckoutSession({
+    title,
+    description,
+    amountCents,
+    successUrl,
+    cancelUrl,
+    metadata
+  });
+  if (!created.ok) {
+    return res.status(502).json({ ok: false, reason: created.reason });
+  }
+  return res.json({ ok: true, id: created.id, url: created.url });
+});
+
+// --- Admin Streamer Payouts CSV Export ---
+app.get('/api/admin/payouts.csv', (req, res) => {
+  if (!isHttpAdmin(req)) {
+    return res.status(403).json({ ok: false, reason: 'Admin only.' });
+  }
+  res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+  res.setHeader('Content-Disposition', 'attachment; filename="netwar-payouts.csv"');
+  return res.send(store.buildPayoutsCsv());
 });
 
 // Final Express error handler
@@ -906,6 +1560,31 @@ function startSimulationLoop() {
                 message: `🚩 FLAG STOLEN! ${ev.winnerHandle || 'Rival'} defeated ${ev.loserHandle || 'ally'} & hijacked their goo for ${hijackMins}m!`,
                 color: '#ff2a6d'
               });
+            }
+            // Auto-claim any active Hit Contract Bounties on the defeated flag holder!
+            if ((ev.stolenFlags?.length || ev.stolenList?.length) && ev.loserId != null && ev.winnerId != null) {
+              const winnerPlayer = store.state.players.find((pl) => pl.id === ev.winnerId);
+              if (winnerPlayer) {
+                store
+                  .claimBountiesForTarget(ev.loserId, winnerPlayer)
+                  .then((res) => {
+                    if (res && res.claimedCount > 0) {
+                      const payoutStr = (res.totalHunterCents / 100).toFixed(2);
+                      const bMsg = `💰 BOUNTY CLAIMED! ${winnerPlayer.handle} collected $${payoutStr} for taking ${ev.loserHandle}'s flag!`;
+                      store.logEvent('BOUNTY_CLAIM', bMsg).catch(() => {});
+                      io.emit('toast', { message: bMsg, x: ev.x, y: ev.y, zoom: 6.4, sfx: 'flag' });
+                      io.emit('overlayAlert', {
+                        kind: 'bounty',
+                        targetHandle: winnerPlayer.handle,
+                        factionId: winnerPlayer.faction_id,
+                        message: bMsg,
+                        color: '#fbbf24'
+                      });
+                      broadcastWorldMeta();
+                    }
+                  })
+                  .catch((err) => console.error('claimBountiesForTarget error:', err.message));
+              }
             }
             recordEventTimelapse('CLASH', ev.message);
             broadcastWorldMeta();
@@ -1243,6 +1922,12 @@ io.on('connection', (socket) => {
       structures: store.state.structures,
       items: ITEMS,
       prizePool: store.state.prizePool,
+      stripeEnabled: isStripeConfigured(),
+      bounties: store.getActiveBounties(),
+      bountyTiers: BOUNTY_TIERS,
+      bountySplits: BOUNTY_SPLITS,
+      revenueSummary: store.getRevenueSummary(),
+      hasSwarmPass: socketHasSwarmPass(targetSocket),
       betaCredits: getSessionBetaCredits(targetSocket),
       towerCosts: CONFIG.TOWER_COSTS,
       structureCaps: CONFIG.STRUCTURE_CAPS,
@@ -2000,7 +2685,8 @@ io.on('connection', (socket) => {
       handle: cleanHandle,
       factionId: targetFacId,
       state: store.state,
-      spawnPos
+      spawnPos,
+      hasSwarmPass: socketHasSwarmPass(socket)
     });
     if (!res.ok) return socket.emit('toast', res.reason);
 
@@ -2010,6 +2696,7 @@ io.on('connection', (socket) => {
       faction_id: res.trooper.faction_id,
       x: res.trooper.x,
       y: res.trooper.y,
+      hasSwarmPass: Boolean(res.trooper.hasSwarmPass),
       joinedStreamer: targetStreamer?.handle || null,
       emitIntervalSec: Math.round((CONFIG.TROOPER_EMIT_TICKS * CONFIG.TICK_MS) / 1000),
       gooPerEmit: CONFIG.TROOPER_GOO_AMOUNT
@@ -2059,9 +2746,19 @@ io.on('connection', (socket) => {
         x: res.trooper.x,
         y: res.trooper.y,
         radius: 4,
-        color: fac?.color || '#f97316'
+        color: res.trooper.hasSwarmPass ? '#fbbf24' : fac?.color || '#f97316'
       });
-      socket.emit('toast', `🔥 SLEEPER CELL WENT HOT! +${CONFIG.SLEEPER_AMBUSH_GOO} ambush goo erupted!`);
+      if (res.trooper.hasSwarmPass) {
+        io.emit('toast', {
+          message: `⭐ VETERAN SLEEPER AMBUSH! ${res.trooper.handle} went HOT (+${CONFIG.SLEEPER_AMBUSH_GOO} surge)!`,
+          x: res.trooper.x,
+          y: res.trooper.y,
+          zoom: 6.2,
+          sfx: 'boost'
+        });
+      } else {
+        socket.emit('toast', `🔥 SLEEPER CELL WENT HOT! +${CONFIG.SLEEPER_AMBUSH_GOO} ambush goo erupted!`);
+      }
     } else if (res.stealth) {
       socket.emit('toast', '👻 SLEEPER MODE (DARK): 0 goo, invisible to enemy radar unless spotted by a Beacon/Turret!');
     } else {
@@ -2311,13 +3008,14 @@ io.on('connection', (socket) => {
     );
   });
 
-  // --- Balanced 8-Item Viewer Companion Shop (Anti-P2W + Dam-Break Breaching!) ---
+  // --- Balanced Viewer Companion Shop + Swarm Pass (Beta Credits or Stripe Checkout) ---
   safeOn('viewerPurchase', async (p, ack) => {
     const itemId = String(p.itemId ?? '');
     const targetHandle = String(p.targetHandle ?? '');
     const respond = (result) => {
       const full = {
         betaCredits: getSessionBetaCredits(socket),
+        hasSwarmPass: socketHasSwarmPass(socket),
         ...result
       };
       if (ack) ack(full);
@@ -2329,261 +3027,122 @@ io.on('connection', (socket) => {
       return respond({ ok: false, itemId, targetHandle, reason: 'Shop cooldown: wait 1.5s.' });
     }
 
-    const item = getItemById(itemId);
-    const buyer = sanitizeText(p.buyerName ?? '', 24) || 'AnonViewer';
-    const target = store.state.players.find(
-      (pl) => pl.handle.toLowerCase() === targetHandle.toLowerCase()
-    );
-    if (!item || !target || !store.state.factions[target.faction_id]) {
-      return respond({ ok: false, itemId, targetHandle, reason: 'Invalid shop item or target.' });
-    }
-
-    const eff = item.effect;
-    const isMapTargeted = eff.type !== 'fund';
-    if (isMapTargeted && (target.role !== 'streamer' || target.x == null || target.y == null)) {
-      const reason = `${target.handle} must be a deployed streamer on the map for ${item.name}.`;
-      socket.emit('toast', reason);
-      return respond({ ok: false, itemId: item.id, targetHandle: target.handle, reason });
-    }
-
-    const isTargetLive = target.is_bot || target.presence === 'live';
-    if (item.requiresLive && !isTargetLive) {
-      const reason = `${target.handle} is RESTING (offline) — ${item.name} requires a LIVE target.`;
-      socket.emit('toast', reason);
-      return respond({ ok: false, itemId: item.id, targetHandle: target.handle, reason });
-    }
-
-    // Per-target item cooldown prevents whale spam-locking a single streamer
-    const now = Date.now();
-    const cdKey = `${target.id}:${item.id}`;
-    const cdUntil = targetItemCooldowns.get(cdKey) || 0;
-    if (now < cdUntil) {
-      const secs = Math.ceil((cdUntil - now) / 1000);
-      const reason = `${item.name} on ${target.handle} cooling down (${secs}s left).`;
-      socket.emit('toast', reason);
+    const adminBypass = isSocketAdmin(socket);
+    if (isStripeConfigured() && !adminBypass) {
       return respond({
         ok: false,
-        itemId: item.id,
-        targetHandle: target.handle,
-        cooldownUntil: cdUntil,
-        reason
+        useStripe: true,
+        itemId,
+        targetHandle,
+        reason: 'Live Stripe Checkout active — complete purchase via checkout.'
       });
     }
 
-    const tx = target.x != null ? Math.round(target.x) : null;
-    const ty = target.y != null ? Math.round(target.y) : null;
+    const item = getItemById(itemId);
+    const buyer = sanitizeText(p.buyerName ?? '', 24) || 'AnonViewer';
+    const refHandle = sanitizeText(p.refHandle ?? '', 24) || null;
+    const target = targetHandle
+      ? store.state.players.find((pl) => pl.handle.toLowerCase() === targetHandle.toLowerCase())
+      : null;
 
-    // Pre-validate emergency_wall placement sanity (cap, hub proximity, playable endpoints) BEFORE charging!
-    let plannedWall = null;
-    if (eff.type === 'wall' && tx != null && ty != null) {
-      const existingWalls = store.state.structures.filter(
-        (s) => s.factionId === target.faction_id && s.type === 'wall'
-      ).length;
-      if (existingWalls >= CONFIG.STRUCTURE_CAPS.wall) {
-        const reason = `Wall cap reached (${CONFIG.STRUCTURE_CAPS.wall}) for ${target.handle}'s faction.`;
-        socket.emit('toast', reason);
-        return respond({ ok: false, itemId: item.id, targetHandle: target.handle, reason });
-      }
-      const half = Math.floor((eff.length || 9) / 2);
-      let nx = 0;
-      let ny = -3;
-      const rivals = store.state.players.filter(
-        (pl) => pl.role === 'streamer' && pl.x != null && pl.faction_id !== target.faction_id
-      );
-      if (rivals.length) {
-        rivals.sort((a, b) => Math.hypot(a.x - tx, a.y - ty) - Math.hypot(b.x - tx, b.y - ty));
-        const r = rivals[0];
-        const d = Math.hypot(r.x - tx, r.y - ty) || 1;
-        nx = Math.round(((r.x - tx) / d) * 3);
-        ny = Math.round(((r.y - ty) / d) * 3);
-      }
-      const px = -ny;
-      const py = nx;
-      const pLen = Math.hypot(px, py) || 1;
-      const rawX1 = Math.max(1, Math.min(sim.W - 2, Math.round(tx + nx - (px / pLen) * half)));
-      const rawY1 = Math.max(1, Math.min(sim.H - 2, Math.round(ty + ny - (py / pLen) * half)));
-      const rawX2 = Math.max(1, Math.min(sim.W - 2, Math.round(tx + nx + (px / pLen) * half)));
-      const rawY2 = Math.max(1, Math.min(sim.H - 2, Math.round(ty + ny + (py / pLen) * half)));
-      const p1 = sim.isPlayable(rawX1, rawY1) ? { x: rawX1, y: rawY1 } : sim.snapToPlayableLand(rawX1, rawY1);
-      const p2 = sim.isPlayable(rawX2, rawY2) ? { x: rawX2, y: rawY2 } : sim.snapToPlayableLand(rawX2, rawY2);
-      const midX = (p1.x + p2.x) / 2;
-      const midY = (p1.y + p2.y) / 2;
-      const nearHub = sim.hubs.some((h) => Math.hypot(h.x - midX, h.y - midY) <= 3);
-      if (nearHub) {
-        const reason = 'Cannot deploy Emergency Wall directly on top of a City Hub!';
-        socket.emit('toast', reason);
-        return respond({ ok: false, itemId: item.id, targetHandle: target.handle, reason });
-      }
-      plannedWall = { x: p1.x, y: p1.y, x2: p2.x, y2: p2.y };
+    const validation = validateShopPurchase({ item, target });
+    if (!validation.ok) {
+      socket.emit('toast', validation.reason);
+      return respond({
+        ok: false,
+        itemId: item?.id || itemId,
+        targetHandle: target?.handle || targetHandle,
+        cooldownUntil: validation.cooldownUntil,
+        reason: validation.reason
+      });
     }
 
-    const adminBypass = isSocketAdmin(socket);
     if (!adminBypass) {
       const curCredits = getSessionBetaCredits(socket);
       if (curCredits < item.price) {
         const reason = `Beta shop budget: $${curCredits} left (need $${item.price}).`;
         socket.emit('toast', reason);
-        return respond({ ok: false, itemId: item.id, targetHandle: target.handle, reason });
+        return respond({ ok: false, itemId: item.id, targetHandle: target?.handle || '', reason });
       }
       setSessionBetaCredits(socket, curCredits - item.price);
     }
 
-    const nextCooldownUntil = item.cooldownMs ? now + item.cooldownMs : 0;
-    if (nextCooldownUntil) targetItemCooldowns.set(cdKey, nextCooldownUntil);
-
-    const fac = store.state.factions[target.faction_id];
-    const isOffensive = item.category === 'offensive';
-    const arePactAllies = (fa, fb) => diplomacy.arePactAllies(fa, fb, now);
-
-    const chestCut = isOffensive ? 0 : Math.round(item.price * (item.warChestSplit || 0));
-    const poolCut = isOffensive ? item.price : Math.round(item.price * (item.prizePoolSplit || 0));
-
-    await store.recordShopPurchase({
-      buyerName: buyer,
-      itemId: item.id,
-      itemName: item.name,
-      targetPlayerId: target.id,
-      targetHandle: target.handle,
-      factionId: fac.id,
-      price: item.price,
-      warChestCut: chestCut,
-      prizePoolCut: poolCut
+    const res = await executeShopPurchase({
+      item,
+      target,
+      buyer,
+      refHandle,
+      mode: 'beta',
+      socket,
+      plannedWall: validation.plannedWall
     });
 
-    if (eff.type === 'fund') {
-      await store.updateWarChest(fac.id, fac.war_chest + eff.amount);
-    } else if (chestCut > 0) {
-      await store.updateWarChest(fac.id, fac.war_chest + chestCut);
+    respond(res);
+  });
+
+  // --- Hit Contract Bounties ($25 / $50 / $100) ---
+  safeOn('postBounty', async (p, ack) => {
+    const targetHandle = String(p.targetHandle ?? '');
+    const amountUsd = Number(p.amountUsd ?? p.amount);
+    const respond = (result) => {
+      const full = {
+        betaCredits: getSessionBetaCredits(socket),
+        ...result
+      };
+      if (ack) ack(full);
+      socket.emit('bountyResult', full);
+    };
+
+    if (rateLimit('postBounty', 1500)) {
+      socket.emit('toast', 'Bounty cooldown: wait 1.5s.');
+      return respond({ ok: false, reason: 'Bounty cooldown: wait 1.5s.' });
     }
 
-    let extraMsg = '';
-    let effectKind = isOffensive ? 'blast' : 'boost';
+    if (isStripeConfigured()) {
+      return respond({
+        ok: false,
+        useStripe: true,
+        reason: 'Live Stripe Checkout active — use checkout button.'
+      });
+    }
 
-    if (eff.type === 'speed') {
-      applySpeedModifier(target, eff.mult, eff.durationMs, { cleanseEmp: Boolean(eff.cleanseEmp) });
-      if (isOffensive) target.combatLogoutUntil = now + CONFIG.COMBAT_LOGOUT_MS;
-    } else if (eff.type === 'surge' && tx != null) {
-      sim.applySurge(tx, ty, target.faction_id, eff.radius, eff.amount, {
-        arePactAllies,
-        respectHomeShield: true
-      });
-    } else if (eff.type === 'wall' && plannedWall) {
-      await store.addStructure({
-        type: 'wall',
-        x: plannedWall.x,
-        y: plannedWall.y,
-        x2: plannedWall.x2,
-        y2: plannedWall.y2,
-        factionId: target.faction_id,
-        ownerPlayerId: target.id
-      });
-    } else if (eff.type === 'shield_dome' && tx != null) {
-      await store.addStructure({
-        type: 'shield_dome',
-        x: tx,
-        y: ty,
-        factionId: target.faction_id,
-        ownerPlayerId: target.id,
-        expiresAt: now + (eff.durationMs || 45_000)
-      });
-    } else if (eff.type === 'structure' && tx != null) {
-      await store.addStructure({
-        type: eff.structureType,
-        x: tx,
-        y: ty,
-        factionId: target.faction_id,
-        ownerPlayerId: target.id
-      });
-    } else if (eff.type === 'bunker_buster' && tx != null) {
-      target.combatLogoutUntil = now + CONFIG.COMBAT_LOGOUT_MS;
-      sim.rebuildHomeShields(store.state);
-      const res = sim.breachAt(tx, ty, {
-        radius: eff.radius,
-        oozeDmg: eff.oozeDmg,
-        structDmg: eff.structDmg,
-        structures: store.state.structures,
-        defenderFactionId: target.faction_id
-      });
+    if (!BOUNTY_TIERS.includes(amountUsd)) {
+      const reason = `Invalid bounty tier. Choose $${BOUNTY_TIERS.join(', $')}.`;
+      socket.emit('toast', reason);
+      return respond({ ok: false, reason });
+    }
 
-      if (res.intercepted && res.interceptedDome) {
-        await store.removeStructureById(res.interceptedDome.id);
-        extraMsg += ' 🛡️ INTERCEPTED by Aegis Dome!';
-        effectKind = 'boost';
-      } else {
-        for (const bw of res.breachedWalls) {
-          await store.splitWallStructure(bw.wall, bw.stubs);
-        }
-        for (const ds of res.destroyedStructures) {
-          await store.removeStructureById(ds.id);
-        }
-        const killedJammers = ew.destroyJammersNear(tx, ty, eff.radius, target.faction_id);
-        if (killedJammers > 0) {
-          extraMsg += ' 📡 Signal Jammer knocked out!';
-        }
-        if (res.breachedWalls.length > 0) {
-          effectKind = 'wall_breach';
-          extraMsg += ` 💥 WALL BREACHED (${res.floodedCells} cells flooding)!`;
-          await store.logEvent('BREACH', `💥 WALL BREACH! ${buyer}'s Bunker Buster blew open ${target.handle}'s dam!`);
-          recordEventTimelapse('BREACH', `${buyer} breached ${target.handle}'s wall!`);
-        }
+    const target = store.state.players.find(
+      (pl) => pl.handle.toLowerCase() === targetHandle.toLowerCase() && pl.role === 'streamer'
+    );
+    if (!target || !store.state.factions[target.faction_id]) {
+      const reason = 'Target must be a deployed streamer.';
+      socket.emit('toast', reason);
+      return respond({ ok: false, reason });
+    }
+
+    const adminBypass = isSocketAdmin(socket);
+    if (!adminBypass) {
+      const curCredits = getSessionBetaCredits(socket);
+      if (curCredits < amountUsd) {
+        const reason = `Beta shop budget: $${curCredits} left (need $${amountUsd}).`;
+        socket.emit('toast', reason);
+        return respond({ ok: false, reason });
       }
+      setSessionBetaCredits(socket, curCredits - amountUsd);
     }
 
-    let capNote = '';
-    if (item.clashSwing) {
-      const nudge = combat.nudgeClashForPlayer(target.id, item.clashSwing, isOffensive, { isPaid: true });
-      if (nudge.capped) capNote = ' (Paid Clash Cap reached — chat decides!)';
-    }
+    const posterName =
+      sanitizeText(p.posterName ?? p.buyerName ?? socket.request?.session?.kickUser?.username ?? '', 24) ||
+      'AnonViewer';
 
-    const message = `${buyer} deployed ${item.name} on ${target.handle}!${extraMsg}${capNote} (+$${poolCut} Pool)`;
-    const playersById = new Map(store.state.players.map((pl) => [pl.id, pl]));
-    const sfx = isOffensive ? 'boom' : 'boost';
-
-    // Fog-safe effect & toast delivery: never leak jammed target (x, y) to enemy factions!
-    for (const [, sock] of io.sockets.sockets) {
-      const viewerFacId = getViewerFactionId(sock, playersById);
-      const targetJammed =
-        tx != null &&
-        ty != null &&
-        ew.isJammedForViewer(target.x, target.y, target.faction_id, viewerFacId, now);
-
-      if (!targetJammed && tx != null && ty != null) {
-        sock.emit('mapEffect', {
-          type: effectKind,
-          x: tx,
-          y: ty,
-          radius: eff.radius || 5,
-          color: isOffensive ? '#f43f5e' : fac.color
-        });
-        sock.emit('toast', {
-          message,
-          x: target.x,
-          y: target.y,
-          zoom: 6.4,
-          sfx
-        });
-      } else {
-        sock.emit('toast', { message, sfx });
-      }
-    }
-
-    io.emit('overlayAlert', {
-      kind: isOffensive ? 'sabotage' : 'buff',
-      targetHandle: target.handle,
-      factionId: target.faction_id,
-      buyerName: buyer,
-      item: item.id,
-      message,
-      color: isOffensive ? '#ff2a6d' : fac.color
+    const res = await executeBountyPost({
+      target,
+      amountUsd,
+      posterName,
+      mode: 'beta'
     });
-
-    respond({
-      ok: true,
-      itemId: item.id,
-      targetHandle: target.handle,
-      cooldownUntil: nextCooldownUntil
-    });
-    broadcastWorldMeta();
+    respond(res);
   });
 
   socket.on('disconnect', () => {
@@ -2600,6 +3159,7 @@ io.on('connection', (socket) => {
 
 async function gracefulShutdown() {
   chatFuel.shutdown();
+  activeSessionStore?.close();
   try {
     await store.flushCheckpoint(sim, safezone, diplomacy);
     await store.close();
@@ -2612,10 +3172,13 @@ async function gracefulShutdown() {
 process.on('SIGINT', gracefulShutdown);
 process.on('SIGTERM', gracefulShutdown);
 
-// --- Safe Boot Order: Store -> Campaign/Map/Pacing -> Frontier -> Pacts -> Validate Coords -> Safezone -> Fluid Snapshot -> Chat Links -> Listen ---
+// --- Safe Boot Order: Store -> SessionStore -> Campaign/Map/Pacing -> Frontier -> Pacts -> Validate Coords -> Safezone -> Fluid Snapshot -> Chat Links -> Listen ---
 store
   .init()
   .then(async () => {
+    activeSessionStore = store.usePostgres ? new PgSessionStore({ pool: store.pool }) : null;
+    activeSessionMiddleware = buildSessionMiddleware(activeSessionStore);
+
     if (DEV_ADMIN_ENABLED) {
       console.warn(
         `[SECURITY WARNING] DEV_ADMIN is ACTIVE (NODE_ENV=${process.env.NODE_ENV || 'development'}). All sockets have admin privileges!`

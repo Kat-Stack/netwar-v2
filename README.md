@@ -33,7 +33,7 @@ Open `http://localhost:3000` — viewers drop straight into **Satellite Spectato
   - **Streamer-Only Diplomacy:** Dramatic **On-Stream Betrayals**, faction **Schism (Split)** votes, and **Merge** proposals.
   - **Contested Care Packages:** High-value air drops unlocked only by holding **`≥75%` turf control** in the drop zone.
   - **10m Infected Trojan Horse Flag Hijack:** Capturing a rival flag infects the carrier's victim for 10 minutes — forcing them to **bleed the hijacker's goo** across the map while pulsing a biohazard alert across the War Room and OBS overlay.
-- **Anti-P2W Viewer Companion Shop (`$5–$40`):** Unlimited **Free Goo Cheers (`$0`)** (paused when a target is `💤 RESTING` offline) plus 8 tactical drops across *Help Your Streamer* and *Sabotage a Rival* — including **Bunker Buster** (wall-breach dam-break + EW Jammer kill) and **Aegis Dome** (45s shield + intercepts 1 Bunker Buster). Paid Clash swings are hard-capped at **±35 per side** with server-confirmed cooldowns; drops fund the **Prize Pool** and **Faction War Chest**.
+- **Anti-P2W Viewer Companion Shop (`$5–$40`), Hit Contract Bounties & Swarm Pass:** Unlimited **Free Goo Cheers (`$0`)** (paused when a target is `💤 RESTING` offline), 8 tactical drops with transparent 3-way revenue splits (*Help*: **50% Streamer / 30% Prize Pool / 20% Platform**; *Sabotage*: **25% Victim Hazard Pay / 50% Prize Pool / 25% Platform**), **Hit Contract Bounties (`$25/$50/$100`)** auto-paid **70% to the hunter** who steals the target's flag, and the zero-P2W **$5 Season 1 Swarm Pass** cosmetic badge (**20% to referring streamer**). Paid Clash swings are hard-capped at **±35 per side**; supports live **Stripe Checkout** or zero-config **Beta Credits**.
 - **Escalating Weekly War Score, Late-Joiner Rebel Drops & #1 Crown Bounty:** Weekly multipliers ramp `1.0x` → `1.5x` → `2.0x` → `3.0x` → `5.0x` (**Final 72h Sudden Death**), Day 2+ joiners drop with a shielded **Rebel Surge**, and the #1 faction wears a **2.0x Crown Bounty**.
 
 ## Routes
@@ -47,6 +47,9 @@ Open `http://localhost:3000` — viewers drop straight into **Satellite Spectato
 | `/timelapse` | 30-Day Saga Replay & Video Exporter (`Map Native`, `16:9 Landscape`, & `9:16 Vertical Shorts`) |
 | `/health` | Lightweight JSON healthcheck endpoint for hosting probes & uptime monitors |
 | `/api/chat-ingest` | Authenticated webhook (`POST`) for external Kick/Twitch/YouTube chat bridges to feed live hype |
+| `/api/checkout/create` | Creates a Stripe Checkout session (`POST`) for shop drops, bounties, or the Season 1 Swarm Pass |
+| `/api/stripe-webhook` | Signed Stripe webhook receiver (`POST`, HMAC-SHA256 verified & idempotent) |
+| `/api/admin/payouts.csv` | Admin-only RFC-4180 CSV export of streamer earnings, drop counts & claimed bounties |
 
 ## Hosting & Environment Variables
 
@@ -62,3 +65,5 @@ Deploy on **Render** (`render.yaml`), **Railway** (`Dockerfile`), or any Node 22
 | `GAME_PACING` | `campaign` (30-day live season, default) or `blitz` (fast demo pacing) |
 | `CAMPAIGN_DURATION_DAYS` | Season length in days (default: `30`) |
 | `DEV_ADMIN`, `ADMIN_KICK_IDS`, `COOKIE_SECURE` | Production security flags (`DEV_ADMIN=false`, `COOKIE_SECURE=true` behind HTTPS, comma-separated Kick admin IDs) |
+| `PUBLIC_URL` | Canonical public HTTPS origin used for Stripe Checkout redirect URLs (e.g. `https://netwar.gg`) |
+| `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET` | Optional Stripe API + webhook signing keys; enables live Checkout (Beta Credits active when unset) |
